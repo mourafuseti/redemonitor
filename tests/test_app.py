@@ -793,6 +793,57 @@ class MonitorAppTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json(), {"status": "ok"})
 
+    def test_screenshot_static_file_requires_admin_login(self) -> None:
+        response = self.client.get("/static/screenshots/login.png")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login", response.location)
+        asset = self.client.get("/static/style.css")
+        self.assertEqual(asset.status_code, 200)
+
+    def test_remote_redis_without_tls_is_rejected(self) -> None:
+        environment = {
+            "NETMON_QUEUE": "1",
+            "NETMON_REDIS_URL": "redis://redis.example.com:6379/0",
+        }
+        with patch.dict(monitor.os.environ, environment):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "Redis remoto deve usar rediss",
+            ):
+                monitor.create_app(
+                    {
+                        "TESTING": False,
+                        "SECRET_KEY": "test-key",
+                        "DATABASE": str(
+                            Path(self.temp_dir.name) / "redis-test.sqlite"
+                        ),
+                        "BOOTSTRAP_ADMIN_USERNAME": "admin",
+                        "BOOTSTRAP_ADMIN_PASSWORD": "secure-test-password",
+                    }
+                )
+
+    def test_smtp_ssl_uses_verified_tls_context(self) -> None:
+        environment = {
+            "NETMON_SMTP_HOST": "smtp.test",
+            "NETMON_SMTP_PORT": "465",
+            "NETMON_SMTP_FROM": "monitor@test.local",
+            "NETMON_SMTP_TO": "admin@test.local",
+            "NETMON_SMTP_SSL": "1",
+            "NETMON_SMTP_TLS": "0",
+        }
+        with patch.dict(monitor.os.environ, environment):
+            with patch.object(monitor.smtplib, "SMTP_SSL") as smtp_ssl:
+                result = self.application.extensions["send_email_alert"](
+                    "Teste",
+                    "Mensagem",
+                )
+        self.assertTrue(result)
+        context = smtp_ssl.call_args.kwargs["context"]
+        self.assertEqual(
+            context.verify_mode,
+            monitor.ssl.CERT_REQUIRED,
+        )
+
     def test_admin_config_persists_telegram_and_smtp(self) -> None:
         self.login("admin", "secure-test-password")
         response = self.client.post(

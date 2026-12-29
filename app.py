@@ -13,6 +13,7 @@ import secrets
 import smtplib
 import socket
 import sqlite3
+import ssl
 import subprocess
 import sys
 import threading
@@ -33,6 +34,7 @@ from flask import (
     redirect,
     render_template,
     request,
+    send_from_directory,
     Response,
     session,
     url_for,
@@ -71,6 +73,7 @@ DEVICE_TYPES = {
 }
 
 F = TypeVar("F", bound=Callable[..., Any])
+STATIC_FOLDER = Path(__file__).parent / "static"
 
 
 def valid_private_ip(value: str) -> bool:
@@ -158,7 +161,10 @@ def check_host(address: str) -> dict[str, Any]:
 
 
 def create_app(test_config: dict[str, Any] | None = None) -> Flask:
-    app = Flask(__name__)
+    app = Flask(__name__, static_folder=None)
+    @app.get("/static/<path:filename>", endpoint="static")
+    def static_file(filename: str) -> Any:
+        return send_from_directory(STATIC_FOLDER, filename)
     app.config.from_mapping(
         SECRET_KEY=os.environ.get("NETMON_SECRET_KEY"),
         DATABASE=os.environ.get(
@@ -380,6 +386,24 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         stored = read_setting(key, "")
         return stored if stored else os.environ.get(env_name, default)
 
+    def validate_redis_url(redis_url: str) -> None:
+        parsed = urllib.parse.urlparse(redis_url)
+        local_hosts = {"127.0.0.1", "localhost", "::1"}
+        if parsed.scheme == "redis":
+            if parsed.hostname not in local_hosts:
+                raise RuntimeError(
+                    "Redis remoto deve usar rediss:// com autenticação."
+                )
+        elif parsed.scheme == "rediss":
+            if not parsed.password:
+                raise RuntimeError(
+                    "rediss:// exige senha/autenticação Redis."
+                )
+        else:
+            raise RuntimeError(
+                "NETMON_REDIS_URL deve usar redis:// local ou rediss://."
+            )
+
     with app.app_context():
         initialize_database()
 
@@ -515,13 +539,24 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         use_ssl = config_value("smtp_ssl", "NETMON_SMTP_SSL", "0") == "1"
         use_tls = config_value("smtp_tls", "NETMON_SMTP_TLS", "1") == "1"
         try:
-            smtp_class = smtplib.SMTP_SSL if use_ssl else smtplib.SMTP
-            with smtp_class(host, port, timeout=8) as smtp:
-                if use_tls and not use_ssl:
-                    smtp.starttls()
-                if username:
-                    smtp.login(username, password)
-                smtp.send_message(email)
+            tls_context = ssl.create_default_context()
+            if use_ssl:
+                with smtplib.SMTP_SSL(
+                    host,
+                    port,
+                    timeout=8,
+                    context=tls_context,
+                ) as smtp:
+                    if username:
+                        smtp.login(username, password)
+                    smtp.send_message(email)
+            else:
+                with smtplib.SMTP(host, port, timeout=8) as smtp:
+                    if use_tls:
+                        smtp.starttls(context=tls_context)
+                    if username:
+                        smtp.login(username, password)
+                    smtp.send_message(email)
             return True
         except (smtplib.SMTPException, OSError, TimeoutError) as error:
             app.logger.error("Falha ao enviar alerta por e-mail: %s", error)
@@ -709,15 +744,17 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         os.environ.get("NETMON_SCHEDULER") == "1"
         and not app.config.get("TESTING")
     )
-    queue_enabled = (
-        config_value("queue_enabled", "NETMON_QUEUE", "0") == "1"
-        and not app.config.get("TESTING")
-    )
     redis_url = config_value(
         "redis_url",
         "NETMON_REDIS_URL",
         "redis://127.0.0.1:6379/0",
     )
+    queue_enabled = (
+        config_value("queue_enabled", "NETMON_QUEUE", "0") == "1"
+        and not app.config.get("TESTING")
+    )
+    if queue_enabled:
+        validate_redis_url(redis_url)
 
     def enqueue_monitor_cycle() -> None:
         try:
@@ -784,6 +821,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         return wrapped  # type: ignore[return-value]
 
+    @app.get("/static/screenshots/<path:filename>")
+    @admin_required
+    def protected_screenshot(filename: str) -> Any:
+        return send_from_directory(STATIC_FOLDER / "screenshots", filename)
+
     def admin_or_operator_required(view: F) -> F:
         @functools.wraps(view)
         def wrapped(*args: Any, **kwargs: Any) -> Any:
@@ -831,7 +873,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @app.get("/screenshots")
     @admin_required
     def screenshots_page() -> Any:
-        directory = Path(app.static_folder) / "screenshots"
+        directory = STATIC_FOLDER / "screenshots"
         directory.mkdir(parents=True, exist_ok=True)
         images = sorted(
             (

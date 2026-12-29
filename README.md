@@ -32,6 +32,8 @@ Repositório: <https://github.com/mourafuseti/redemonitor>
 - Página `/mapa` mostra somente a topologia em visualização separada.
 - Página `/screenshots` mostra galeria PNG e captura todas as páginas selecionadas.
 - `/admin/config` configura Telegram, SMTP/e-mail, scheduler e fila RQ/Redis persistidos no SQLite.
+- Screenshots sensíveis são acessíveis somente por administrador autenticado.
+- SMTP valida certificado/hostname; Redis remoto exige `rediss://` com senha.
 - A configuração Telegram/SMTP é editada em `/admin/config`; token/senha em branco mantêm o valor atual.
 - O botão “Capturar todas” pede a senha atual do administrador e envia essa senha somente ao processo Playwright.
 - As 10 imagens PNG atuais estão versionadas em `static/screenshots/` para quem visualizar o GitHub.
