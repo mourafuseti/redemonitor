@@ -4,14 +4,14 @@
 <div class="heading-row">
   <div>
     <div class="eyebrow">ÁREA ADMINISTRATIVA</div>
-    <h1>Gerenciar monitoramento</h1>
-    <p class="muted">Cadastre clientes e associe equipamentos de redes autorizadas.</p>
+    <h1>{{ section_title }}</h1>
+    <p class="muted">Área administrativa separada por função.</p>
   </div>
 </div>
 <div class="admin-layout">
   <nav class="dashboard-menu" aria-label="Menu do administrador">
     <div class="menu-title">MENU</div>
-    <a href="#network-map"><span aria-hidden="true">⌘</span>Mapa</a>
+    <a href="{{ url_for('admin_map') }}" class="{{ 'menu-active' if section == 'map' else '' }}"><span aria-hidden="true">⌘</span>Mapa</a>
     <a href="{{ url_for('network_map_page') }}"><span aria-hidden="true">⛶</span>Mapa separado</a>
     <a href="{{ url_for('health_dashboard') }}"><span aria-hidden="true">♥</span>Saúde da rede</a>
     {% if g.user.role == 'admin' %}
@@ -20,26 +20,20 @@
     <a href="{{ url_for('export_data', format='csv') }}"><span aria-hidden="true">⇩</span>Exportar CSV</a>
     <a href="{{ url_for('export_data', format='json') }}"><span aria-hidden="true">⇩</span>Exportar JSON</a>
     <a href="{{ url_for('export_data', format='pdf') }}"><span aria-hidden="true">⇩</span>Exportar PDF</a>
-    <a href="{{ url_for('screenshots_page') }}"><span aria-hidden="true">▣</span>Capturas</a>
-    <a href="#admin-forms"><span aria-hidden="true">＋</span>Cadastrar</a>
     {% if g.user.role == 'admin' %}
-      <a href="#staff-users"><span aria-hidden="true">👤</span>Usuários</a>
+      <a href="{{ url_for('screenshots_page') }}"><span aria-hidden="true">▣</span>Capturas</a>
     {% endif %}
-    {% if g.user.role == 'admin' and audit_logs %}
-    <section class="panel audit-panel">
-      <h2>Últimos eventos de auditoria</h2>
-      <div class="table-wrap"><table><thead><tr><th>Data</th><th>Usuário</th><th>Ação</th><th>Detalhes</th></tr></thead><tbody>
-        {% for log in audit_logs %}
-          <tr><td class="mono">{{ log.created_at }}</td><td>{{ log.username or 'Sistema' }}</td><td>{{ log.action }}</td><td>{{ log.details }}</td></tr>
-        {% endfor %}
-      </tbody></table></div>
-      <a class="history-link" href="{{ url_for('audit_page') }}">Ver auditoria completa</a>
-    </section>
+    {% if g.user.role in ['admin', 'operator'] %}
+      <a href="{{ url_for('admin_register') }}" class="{{ 'menu-active' if section == 'register' else '' }}"><span aria-hidden="true">＋</span>Cadastrar</a>
     {% endif %}
-    <a href="#inventory"><span aria-hidden="true">▤</span>Equipamentos</a>
-    <a class="menu-refresh" href="{{ url_for('admin') }}"><span aria-hidden="true">↻</span>Atualizar</a>
+    {% if g.user.role == 'admin' %}
+      <a href="{{ url_for('admin_users') }}" class="{{ 'menu-active' if section == 'users' else '' }}"><span aria-hidden="true">👤</span>Usuários</a>
+    {% endif %}
+    <a href="{{ url_for('admin_inventory') }}" class="{{ 'menu-active' if section == 'inventory' else '' }}"><span aria-hidden="true">▤</span>Equipamentos</a>
+    <a class="menu-refresh" href="{{ url_for('admin_map') if section == 'map' else url_for('admin_register') if section == 'register' else url_for('admin_users') if section == 'users' else url_for('admin_inventory') }}"><span aria-hidden="true">↻</span>Atualizar</a>
   </nav>
   <div class="admin-main">
+    {% if section == 'map' %}
     <section class="admin-overview" aria-label="Resumo da rede">
       <div class="overview-card">
         <span class="overview-label">Equipamentos</span>
@@ -65,8 +59,9 @@
         <span class="muted">E-mail: {{ 'Ativo' if email_configured else 'Inativo' }}</span>
       </div>
     </section>
-{% include "network_map.html" %}
-{% if g.user.role in ['admin', 'operator'] %}
+    {% include "network_map.html" %}
+    {% endif %}
+{% if section == 'register' and g.user.role in ['admin', 'operator'] %}
 <div class="admin-grid" id="admin-forms">
   <section class="panel">
     <h2>Novo cliente</h2>
@@ -109,7 +104,7 @@
   </section>
 </div>
 {% endif %}
-{% if g.user.role == 'admin' %}
+{% if section == 'users' and g.user.role == 'admin' %}
 <section class="panel staff-panel" id="staff-users">
   <h2>Usuários administrativos</h2>
   <p class="muted">Administra contas internas: administrador, operador e visualizador.</p>
@@ -161,7 +156,7 @@
   {% endif %}
 </section>
 {% endif %}
-{% if g.user.role in ['admin', 'operator'] %}
+{% if section == 'users' and g.user.role in ['admin', 'operator'] %}
 <section class="panel client-users-panel" id="client-users">
   <h2>Clientes cadastrados</h2>
   <p class="muted">Editar usuário/senha ou excluir cliente e equipamentos associados.</p>
@@ -195,7 +190,7 @@
   {% endif %}
 </section>
 {% endif %}
-{% if g.user.role in ['admin', 'operator'] %}
+{% if section == 'register' and g.user.role in ['admin', 'operator'] %}
 <section class="panel discovery-panel" id="safe-discovery">
   <h2>Descoberta segura</h2>
   <p class="muted">Sonda somente os endereços da sub-rede informada, com máximo de 256 endereços. Use apenas em redes autorizadas.</p>
@@ -226,6 +221,7 @@
   {% endif %}
 </section>
 {% endif %}
+{% if section == 'inventory' %}
 <section class="panel inventory" id="inventory">
   <div class="section-heading">
     <h2>Equipamentos cadastrados</h2>
@@ -286,6 +282,18 @@
     <p class="muted">Nenhum equipamento cadastrado.</p>
   {% endif %}
 </section>
+{% endif %}
   </div>
 </div>
+{% if section == 'map' %}
+<script>
+  const oldSection = {
+    "#staff-users": "/admin/users",
+    "#admin-forms": "/admin/register",
+    "#inventory": "/admin/inventory",
+    "#network-map": "/admin/map",
+  }[location.hash];
+  if (oldSection) location.replace(oldSection);
+</script>
+{% endif %}
 {% endblock %}

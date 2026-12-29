@@ -1411,9 +1411,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             host_health=host_health,
         )
 
-    @app.get("/admin")
-    @admin_or_operator_viewer_required
-    def admin() -> Any:
+    def build_admin_context(include_map: bool) -> dict[str, Any]:
         database = get_db()
         clients = database.execute(
             "SELECT id, username FROM users WHERE role = 'client' ORDER BY username"
@@ -1449,7 +1447,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             ORDER BY users.username, hosts.name
             """
         ).fetchall()
-        map_nodes, map_links, map_height, online_count = build_map_view(hosts)
+        if include_map:
+            map_nodes, map_links, map_height, online_count = build_map_view(hosts)
+        else:
+            map_nodes, map_links, map_height, online_count = [], [], 650, 0
         telegram_configured = bool(
             os.environ.get("NETMON_TELEGRAM_BOT_TOKEN", "").strip()
             and os.environ.get("NETMON_TELEGRAM_CHAT_ID", "").strip()
@@ -1459,25 +1460,60 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             and os.environ.get("NETMON_SMTP_FROM", "").strip()
             and os.environ.get("NETMON_SMTP_TO", "").strip()
         )
-        return render_template(
-            "admin.html",
-            clients=clients,
-            hosts=hosts,
-            device_types=DEVICE_TYPES,
-            map_nodes=map_nodes,
-            map_links=map_links,
-            map_height=map_height,
-            online_count=online_count,
-            scheduler_enabled=scheduler_enabled,
-            scheduler_interval=monitor_interval,
-            queue_enabled=queue_enabled,
-            telegram_configured=telegram_configured,
-            email_configured=email_configured,
-            staff_users=staff_users,
-            clients_with_hosts=clients_with_hosts,
-            audit_logs=audit_logs,
-            editable=g.user["role"] in {"admin", "operator"},
-        )
+        return {
+            "clients": clients,
+            "hosts": hosts,
+            "device_types": DEVICE_TYPES,
+            "map_nodes": map_nodes,
+            "map_links": map_links,
+            "map_height": map_height,
+            "online_count": online_count,
+            "scheduler_enabled": scheduler_enabled,
+            "scheduler_interval": monitor_interval,
+            "queue_enabled": queue_enabled,
+            "telegram_configured": telegram_configured,
+            "email_configured": email_configured,
+            "staff_users": staff_users,
+            "clients_with_hosts": clients_with_hosts,
+            "audit_logs": audit_logs,
+            "editable": g.user["role"] in {"admin", "operator"},
+        }
+
+    def render_admin_section(section: str) -> Any:
+        context = build_admin_context(include_map=section == "map")
+        context["section"] = section
+        context["section_title"] = {
+            "map": "Mapa administrativo",
+            "register": "Cadastrar",
+            "users": "Usuários",
+            "inventory": "Equipamentos cadastrados",
+        }[section]
+        return render_template("admin.html", **context)
+
+    @app.get("/admin")
+    @admin_or_operator_viewer_required
+    def admin() -> Any:
+        return redirect(url_for("admin_map"))
+
+    @app.get("/admin/map")
+    @admin_or_operator_viewer_required
+    def admin_map() -> Any:
+        return render_admin_section("map")
+
+    @app.get("/admin/register")
+    @admin_or_operator_required
+    def admin_register() -> Any:
+        return render_admin_section("register")
+
+    @app.get("/admin/users")
+    @admin_required
+    def admin_users() -> Any:
+        return render_admin_section("users")
+
+    @app.get("/admin/inventory")
+    @admin_or_operator_viewer_required
+    def admin_inventory() -> Any:
+        return render_admin_section("inventory")
 
     @app.post("/admin/clients")
     @admin_or_operator_required

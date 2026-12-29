@@ -523,11 +523,11 @@ class MonitorAppTests(unittest.TestCase):
             },
         )
         self.login("operador", "operator-password")
-        page = self.client.get("/admin").get_data(as_text=True)
+        page = self.client.get("/admin/register").get_data(as_text=True)
         self.assertIn("Novo cliente", page)
         self.assertNotIn("Usuários administrativos", page)
         self.login("visualizador", "viewer-password")
-        page = self.client.get("/admin").get_data(as_text=True)
+        page = self.client.get("/admin/map").get_data(as_text=True)
         self.assertNotIn("Novo cliente", page)
         self.assertIn("Mapa da rede", page)
 
@@ -823,7 +823,7 @@ class MonitorAppTests(unittest.TestCase):
             )
 
         with patch.object(monitor, "ping_host", return_value=(True, "5 ms", None)):
-            response = self.client.get("/admin")
+            response = self.client.get("/admin/map")
 
         page = response.get_data(as_text=True)
         self.assertIn("network-map-canvas", page)
@@ -837,10 +837,6 @@ class MonitorAppTests(unittest.TestCase):
         self.assertIn('aria-label="Aumentar zoom"', page)
         self.assertIn("zoom.js", page)
         self.assertIn("map.js", page)
-        self.assertLess(
-            page.index('<section class="panel network-map"'),
-            page.index('<div class="admin-grid" id="admin-forms">'),
-        )
 
     def test_admin_can_link_hosts_and_save_map_positions(self) -> None:
         self.login("admin", "secure-test-password")
@@ -885,7 +881,7 @@ class MonitorAppTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         link_id = self.query("SELECT id FROM host_links")[0]
         with patch.object(monitor, "ping_host", return_value=(True, "2 ms", None)):
-            page = self.client.get("/admin").get_data(as_text=True)
+            page = self.client.get("/admin/map").get_data(as_text=True)
         self.assertIn('class="map-link map-link-up"', page)
 
         response = self.client.post(

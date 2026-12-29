@@ -64,6 +64,12 @@ O monitoramento manual ocorre durante a consulta do painel e do mapa administrat
 - `/login`: entrada do sistema.
 - `/dashboard`: painel do cliente com equipamentos associados, ping e portas.
 - `/admin`: área administrativa com cadastro, mapa editável, equipamentos e status do scheduler.
+- `/admin` redireciona para `/admin/map`.
+- `/admin/map`: mapa administrativo editável.
+- `/admin/register`: criar cliente/equipamento e descoberta segura.
+- `/admin/users`: usuários administrativos e clientes.
+- `/admin/inventory`: equipamentos cadastrados com editar/excluir.
+- Links antigos `#staff-users`, `#admin-forms`, `#inventory` e `#network-map` são redirecionados para as páginas separadas.
 - `/admin#staff-users`: usuários administrativos e clientes.
 - `/admin#inventory`: equipamentos cadastrados com editar/excluir.
 - `/mapa`: mapa separado somente para visualização.
@@ -71,6 +77,8 @@ O monitoramento manual ocorre durante a consulta do painel e do mapa administrat
 - `/health`: dashboard de saúde da rede autorizado.
 
 No painel do cliente, o link “Mapa separado” abre `/mapa`. Na área administrativa, o link “Mapa separado” também abre `/mapa`. A tabela de equipamentos possui links “Histórico” e os cartões do painel possuem “Ver histórico e gráficos”.
+
+O menu administrativo usa páginas separadas. Ao clicar em Mapa, Cadastrar, Usuários ou Equipamentos, somente o conteúdo escolhido é exibido. `/admin` redireciona para `/admin/map`.
 
 ## Uso do mapa
 
