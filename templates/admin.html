@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}Administração · Rede Monitor{% endblock %}
+{% block content %}
+<div class="heading-row">
+  <div>
+    <div class="eyebrow">ÁREA ADMINISTRATIVA</div>
+    <h1>Gerenciar monitoramento</h1>
+    <p class="muted">Cadastre clientes e associe equipamentos de redes autorizadas.</p>
+  </div>
+</div>
+<div class="admin-layout">
+  <nav class="dashboard-menu" aria-label="Menu do administrador">
+    <div class="menu-title">MENU</div>
+    <a href="#network-map"><span aria-hidden="true">⌘</span>Mapa</a>
+    <a href="#admin-forms"><span aria-hidden="true">＋</span>Cadastrar</a>
+    <a href="#inventory"><span aria-hidden="true">▤</span>Equipamentos</a>
+    <a class="menu-refresh" href="{{ url_for('admin') }}"><span aria-hidden="true">↻</span>Atualizar</a>
+  </nav>
+  <div class="admin-main">
+    <section class="admin-overview" aria-label="Resumo da rede">
+      <div class="overview-card">
+        <span class="overview-label">Equipamentos</span>
+        <strong>{{ map_nodes|length }}</strong>
+      </div>
+      <div class="overview-card overview-online">
+        <span class="overview-label">Online</span>
+        <strong>{{ online_count }}</strong>
+      </div>
+      <div class="overview-card overview-offline">
+        <span class="overview-label">Offline</span>
+        <strong>{{ map_nodes|length - online_count }}</strong>
+      </div>
+    </section>
+{% include "network_map.html" %}
+<div class="admin-grid" id="admin-forms">
+  <section class="panel">
+    <h2>Novo cliente</h2>
+    <form method="post" action="{{ url_for('create_client') }}" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="client-username">Usuário</label>
+      <input id="client-username" name="username" minlength="3" maxlength="64" required>
+      <label for="client-password">Senha inicial</label>
+      <input id="client-password" name="password" type="password" minlength="12" required>
+      <button class="button button-primary" type="submit">Criar cliente</button>
+    </form>
+  </section>
+  <section class="panel">
+    <h2>Novo equipamento</h2>
+    {% if clients %}
+      <form method="post" action="{{ url_for('create_host') }}" class="stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="host-name">Nome</label>
+        <input id="host-name" name="name" maxlength="80" placeholder="Ex.: Roteador principal" required>
+        <label for="host-address">Endereço IP</label>
+        <input id="host-address" name="address" placeholder="192.168.1.1" required>
+        <p class="form-hint">Equipamentos usam IP privado. Para testar conectividade externa, o tipo Internet aceita somente 8.8.8.8 ou 1.1.1.1 e consulta apenas o ping.</p>
+        <label for="host-type">Tipo de equipamento</label>
+        <select id="host-type" name="device_type" required>
+          {% for value, device in device_types.items() %}
+            <option value="{{ value }}">{{ device.label }}</option>
+          {% endfor %}
+        </select>
+        <label for="host-client">Cliente</label>
+        <select id="host-client" name="client_id" required>
+          {% for client in clients %}
+            <option value="{{ client.id }}">{{ client.username }}</option>
+          {% endfor %}
+        </select>
+        <button class="button button-primary" type="submit">Cadastrar equipamento</button>
+      </form>
+    {% else %}
+      <p class="muted">Crie um cliente antes de cadastrar equipamentos.</p>
+    {% endif %}
+  </section>
+</div>
+<section class="panel inventory" id="inventory">
+  <div class="section-heading">
+    <h2>Equipamentos cadastrados</h2>
+    <span class="count">{{ hosts|length }}</span>
+  </div>
+  {% if hosts %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Equipamento</th><th>Endereço</th><th>Cliente</th></tr></thead>
+        <tbody>
+          {% for host in hosts %}
+            <tr>
+              <td>
+                {% if device_types[host.device_type].get('image') %}
+                  <img class="device-inline-image" src="{{ url_for('static', filename=device_types[host.device_type].image) }}" alt="">
+                {% else %}
+                  <span class="device-inline-icon" aria-hidden="true">{{ device_types[host.device_type].icon }}</span>
+                {% endif %}
+                {{ host.name }} <span class="muted">{{ device_types[host.device_type].label }}</span>
+              </td>
+              <td class="mono">{{ host.address }}</td>
+              <td>{{ host.username }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">Nenhum equipamento cadastrado.</p>
+  {% endif %}
+</section>
+  </div>
+</div>
+{% endblock %}

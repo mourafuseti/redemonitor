@@ -1,0 +1,112 @@
+<section class="panel network-map" id="network-map">
+  <div class="section-heading">
+    <div>
+      <div class="eyebrow">TOPOLOGIA</div>
+      <h2>Mapa da rede</h2>
+    </div>
+    <span class="count">{{ map_nodes|length }}</span>
+  </div>
+  <div class="map-toolbar">
+    <p class="muted">Arraste os equipamentos para organizar o mapa. As ligações são definidas manualmente.</p>
+    {% if map_nodes|length > 1 %}
+      <form method="post" action="{{ url_for('create_map_link') }}" class="map-link-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="sr-only" for="map-source">Primeiro equipamento</label>
+        <select id="map-source" name="source_id" required>
+          {% for node in map_nodes %}
+            <option value="{{ node.id }}">{{ node.name }} · {{ node.address }}</option>
+          {% endfor %}
+        </select>
+        <span class="muted" aria-hidden="true">→</span>
+        <label class="sr-only" for="map-target">Segundo equipamento</label>
+        <select id="map-target" name="target_id" required>
+          {% for node in map_nodes %}
+            <option value="{{ node.id }}" {% if loop.index == 2 %}selected{% endif %}>{{ node.name }} · {{ node.address }}</option>
+          {% endfor %}
+        </select>
+        <button class="button button-secondary" type="submit">Adicionar ligação</button>
+      </form>
+    {% endif %}
+  </div>
+  {% if map_nodes %}
+    <div class="map-legend" aria-label="Legenda do mapa">
+      <span><i class="legend-dot legend-online"></i>Online</span>
+      <span><i class="legend-dot legend-offline"></i>Offline</span>
+      <span><i class="legend-line legend-link-up"></i>Ambas as pontas respondem</span>
+      <span><i class="legend-line legend-link-down"></i>Uma ponta sem resposta</span>
+    </div>
+    <div class="map-viewport">
+      <div id="network-map-canvas"
+           class="network-map-canvas"
+           data-height="{{ map_height }}"
+           data-position-url="{{ url_for('update_map_position') }}"
+           data-csrf-token="{{ csrf_token() }}"
+           style="height: {{ map_height }}px">
+        <svg class="map-links" viewBox="0 0 1000 {{ map_height }}" preserveAspectRatio="none" aria-label="Ligações entre equipamentos">
+          {% for link in map_links %}
+            <line class="map-link {{ 'map-link-up' if link.online else 'map-link-down' }}"
+                  data-source-id="{{ link.source_id }}"
+                  data-target-id="{{ link.target_id }}"
+                  x1="{{ link.source_x }}"
+                  y1="{{ link.source_y }}"
+                  x2="{{ link.target_x }}"
+                  y2="{{ link.target_y }}">
+              <title>{{ link.source_name }} — {{ link.target_name }}</title>
+            </line>
+          {% endfor %}
+        </svg>
+        {% for node in map_nodes %}
+          <button type="button"
+                  class="map-node"
+                  data-node-id="{{ node.id }}"
+                  data-x="{{ node.x }}"
+                  data-y="{{ node.y }}"
+                  aria-label="{{ node.name }}, {{ node.address }}, {{ 'online' if node.online else 'offline' }}"
+                  style="left: {{ node.x / 10 }}%; top: {{ node.y / map_height * 100 }}%">
+            <span class="map-node-icon" aria-hidden="true">
+              {% if node.device_image %}
+                <img src="{{ url_for('static', filename=node.device_image) }}" alt="" draggable="false">
+              {% else %}
+                {{ node.device_icon }}
+              {% endif %}
+            </span>
+            <span class="map-node-copy">
+              <strong>{{ node.name }}</strong>
+              <span class="mono">{{ node.address }}</span>
+              <span class="map-node-type">{{ node.device_label }} · {{ node.username }}</span>
+            </span>
+            <span class="map-node-state {{ 'status-up' if node.online else 'status-down' }}">
+              <i class="legend-dot {{ 'legend-online' if node.online else 'legend-offline' }}"></i>
+              {{ 'ONLINE' if node.online else 'OFFLINE' }}
+            </span>
+            <span class="map-node-ping">{{ node.ping_ms or 'Sem resposta' }}</span>
+          </button>
+        {% endfor %}
+      </div>
+    </div>
+    <p id="map-feedback" class="map-feedback" role="status" aria-live="polite"></p>
+    <p class="footnote">A cor da ligação resume o ping das duas pontas; ela não mede o enlace diretamente. Atualize a página para consultar o estado novamente.</p>
+  {% else %}
+    <div class="empty-state map-empty">
+      <h2>Nenhum equipamento no mapa</h2>
+      <p class="muted">Cadastre equipamentos para começar a montar a topologia.</p>
+    </div>
+  {% endif %}
+  {% if map_links %}
+    <div class="map-link-list">
+      <h3>Ligações cadastradas</h3>
+      {% for link in map_links %}
+        <div class="map-link-row">
+          <span>{{ link.source_name }} <span class="muted">→</span> {{ link.target_name }}</span>
+          <form method="post" action="{{ url_for('delete_map_link', link_id=link.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="button button-quiet" aria-label="Remover ligação entre {{ link.source_name }} e {{ link.target_name }}">Remover</button>
+          </form>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+</section>
+{% if map_nodes %}
+  <script src="{{ url_for('static', filename='map.js') }}" defer></script>
+{% endif %}

@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Meus equipamentos · Rede Monitor{% endblock %}
+{% block content %}
+<div class="heading-row">
+  <div>
+    <div class="eyebrow">ÁREA DO CLIENTE</div>
+    <h1>Meus equipamentos</h1>
+    <p class="muted">Estado atualizado no momento desta consulta.</p>
+  </div>
+  <a class="button button-secondary" href="{{ url_for('dashboard') }}">Atualizar</a>
+</div>
+{% if hosts %}
+  <div class="host-grid">
+    {% for host in hosts %}
+      <section class="panel host-card">
+        <div class="host-title">
+          <div class="host-identity">
+            <span class="device-icon" aria-hidden="true">
+              {% if host.device_image %}
+                <img src="{{ url_for('static', filename=host.device_image) }}" alt="">
+              {% else %}
+                {{ host.device_icon }}
+              {% endif %}
+            </span>
+            <div>
+              <h2>{{ host.name }}</h2>
+              <div class="muted mono">{{ host.address }}</div>
+              <div class="muted">{{ host.device_label }}</div>
+            </div>
+          </div>
+          <span class="status {{ 'status-up' if host.online else 'status-down' }}">
+            {{ 'ONLINE' if host.online else 'OFFLINE' }}
+          </span>
+        </div>
+        <div class="ping-summary">
+          <span>Ping</span>
+          <strong>{{ host.ping_ms or 'Sem resposta' }}</strong>
+        </div>
+        {% if host.ping_error %}
+          <p class="inline-error">{{ host.ping_error }}</p>
+        {% endif %}
+        {% if host.device_label == 'Internet' %}
+          <p class="muted">Teste de conectividade ao DNS público por ping, sem varredura de portas.</p>
+        {% else %}
+          <h3>Portas monitoradas</h3>
+          <ul class="port-list">
+            {% for port in host.ports %}
+              <li>
+                <span>{{ port.service }} <span class="muted mono">:{{ port.number }}</span></span>
+                <span class="{{ 'port-open' if port.is_open else 'port-closed' }}">
+                  {{ 'Aberta' if port.is_open else 'Fechada' }}
+                </span>
+              </li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+      </section>
+    {% endfor %}
+  </div>
+{% else %}
+  <section class="panel empty-state">
+    <h2>Nenhum equipamento cadastrado</h2>
+    <p class="muted">Peça ao administrador para associar equipamentos à sua conta.</p>
+  </section>
+{% endif %}
+<p class="footnote">A verificação dos equipamentos privados testa conexões TCP nas portas selecionadas; destinos externos usam somente ping.</p>
+{% endblock %}

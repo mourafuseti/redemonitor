@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Entrar · Rede Monitor{% endblock %}
+{% block content %}
+<section class="login-wrap">
+  <form class="panel login-panel" method="post">
+    <div class="eyebrow">MONITORAMENTO DE REDE</div>
+    <h1>Acesse sua conta</h1>
+    <p class="muted">Entre para consultar os equipamentos autorizados.</p>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="username">Usuário</label>
+    <input id="username" name="username" autocomplete="username" required>
+    <label for="password">Senha</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button class="button button-primary button-wide" type="submit">Entrar</button>
+  </form>
+</section>
+{% endblock %}
