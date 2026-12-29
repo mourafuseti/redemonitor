@@ -8,6 +8,7 @@
     <p class="muted">Estado atualizado no momento desta consulta.</p>
   </div>
   <a class="button button-secondary" href="{{ url_for('dashboard') }}">Atualizar</a>
+  <a class="button button-secondary" href="{{ url_for('network_map_page') }}">Mapa separado</a>
 </div>
 {% if hosts %}
   <div class="host-grid">
@@ -36,6 +37,7 @@
           <span>Ping</span>
           <strong>{{ host.ping_ms or 'Sem resposta' }}</strong>
         </div>
+        <a class="history-link" href="{{ url_for('host_history', host_id=host.id) }}">Ver histórico e gráficos</a>
         {% if host.ping_error %}
           <p class="inline-error">{{ host.ping_error }}</p>
         {% endif %}

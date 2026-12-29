@@ -98,6 +98,17 @@ class MonitorAppTests(unittest.TestCase):
         self.assertIn("192.168.1.1", dashboard.get_data(as_text=True))
         self.assertIn("3 ms", dashboard.get_data(as_text=True))
         self.assertIn("images/router.svg", dashboard.get_data(as_text=True))
+        self.assertEqual(
+            self.query("SELECT COUNT(*) FROM measurements")[0], 1
+        )
+        self.assertEqual(
+            self.query("SELECT ping_ms FROM measurements")[0], 3.0
+        )
+        host_id = self.query("SELECT id FROM hosts")[0]
+        history = self.client.get(f"/history/{host_id}")
+        self.assertEqual(history.status_code, 200)
+        self.assertIn("latency-chart", history.get_data(as_text=True))
+        self.assertIn("history-data", history.get_data(as_text=True))
 
     def test_ping_host_extracts_numeric_and_sub_millisecond_latency(self) -> None:
         for output, expected in (
@@ -111,6 +122,91 @@ class MonitorAppTests(unittest.TestCase):
                         monitor.ping_host("192.168.1.1"),
                         (True, expected, None),
                     )
+
+    def test_background_monitor_cycle_records_measurement(self) -> None:
+        self.login("admin", "secure-test-password")
+        self.client.post(
+            "/admin/clients",
+            data={
+                "csrf_token": self.token(),
+                "username": "cliente1",
+                "password": "client-test-password",
+            },
+        )
+        client_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente1",)
+        )[0]
+        self.client.post(
+            "/admin/hosts",
+            data={
+                "csrf_token": self.token(),
+                "name": "Servidor",
+                "address": "192.168.10.2",
+                "device_type": "server",
+                "client_id": str(client_id),
+            },
+        )
+        with patch.object(
+            monitor,
+            "check_host",
+            return_value={
+                "online": True,
+                "ping_ms": "7 ms",
+                "ping_error": None,
+                "ports": [
+                    {"number": 22, "service": "SSH", "is_open": True},
+                    {"number": 80, "service": "HTTP", "is_open": False},
+                ],
+            },
+        ):
+            with self.application.app_context():
+                self.application.extensions["monitor_run_once"]()
+        self.assertEqual(
+            self.query(
+                "SELECT online, ping_ms, open_ports FROM measurements"
+            ),
+            (1, 7.0, 1),
+        )
+
+    def test_mapa_is_view_only_and_clients_see_only_their_hosts(self) -> None:
+        self.login("admin", "secure-test-password")
+        for username in ("cliente1", "cliente2"):
+            self.client.post(
+                "/admin/clients",
+                data={
+                    "csrf_token": self.token(),
+                    "username": username,
+                    "password": "client-test-password",
+                },
+            )
+        client1_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente1",)
+        )[0]
+        client2_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente2",)
+        )[0]
+        for name, address, client_id in (
+            ("Servidor 1", "192.168.10.2", client1_id),
+            ("Servidor 2", "192.168.10.3", client2_id),
+        ):
+            self.client.post(
+                "/admin/hosts",
+                data={
+                    "csrf_token": self.token(),
+                    "name": name,
+                    "address": address,
+                    "device_type": "server",
+                    "client_id": str(client_id),
+                },
+            )
+        self.login("cliente1", "client-test-password")
+        with patch.object(monitor, "ping_host", return_value=(True, "5 ms", None)):
+            page = self.client.get("/mapa").get_data(as_text=True)
+        self.assertIn("Servidor 1", page)
+        self.assertNotIn("Servidor 2", page)
+        self.assertNotIn("Adicionar ligação", page)
+        self.assertNotIn("Remover", page)
+        self.assertNotIn("map.js", page)
 
     def test_admin_map_shows_equipment_type_and_ping(self) -> None:
         self.login("admin", "secure-test-password")

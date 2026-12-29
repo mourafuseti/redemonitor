@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Histórico · {{ host.name }}{% endblock %}
+{% block content %}
+<div class="heading-row">
+  <div>
+    <div class="eyebrow">HISTÓRICO DE MONITORAMENTO</div>
+    <h1>{{ host.name }}</h1>
+    <p class="muted mono">{{ host.address }} · {{ host.device_label }}</p>
+  </div>
+  <a class="button button-secondary" href="{{ url_for('dashboard') if g.user.role == 'client' else url_for('admin') }}">Voltar</a>
+</div>
+{% if measurements %}
+  <div class="history-summary">
+    <div><span class="muted">Consultas</span><strong>{{ measurements|length }}</strong></div>
+    <div><span class="muted">Online</span><strong>{{ measurements|selectattr('online')|list|length }}</strong></div>
+    <div><span class="muted">Última consulta</span><strong class="mono">{{ measurements[-1].checked_at }}</strong></div>
+  </div>
+  <div class="history-grid">
+    <section class="panel">
+      <h2>Latência do ping</h2>
+      <p class="muted">Milissegundos por consulta. Consultas sem resposta não são desenhadas.</p>
+      <div class="history-chart"><svg id="latency-chart" role="img" aria-label="Gráfico de latência"></svg></div>
+    </section>
+    <section class="panel">
+      <h2>Estado online/offline</h2>
+      <p class="muted">Cada barra representa uma consulta.</p>
+      <div class="history-chart"><svg id="status-chart" role="img" aria-label="Gráfico de estado"></svg></div>
+    </section>
+  </div>
+  <script id="history-data" type="application/json">{{ measurements|tojson }}</script>
+  <script src="{{ url_for('static', filename='history.js') }}"></script>
+{% else %}
+  <section class="panel history-empty">
+    <h2>Sem histórico ainda</h2>
+    <p>Abra/atualize o painel ou o mapa administrativo para registrar novas consultas.</p>
+  </section>
+{% endif %}
+{% endblock %}

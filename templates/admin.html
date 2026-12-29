@@ -12,6 +12,7 @@
   <nav class="dashboard-menu" aria-label="Menu do administrador">
     <div class="menu-title">MENU</div>
     <a href="#network-map"><span aria-hidden="true">⌘</span>Mapa</a>
+    <a href="{{ url_for('network_map_page') }}"><span aria-hidden="true">⛶</span>Mapa separado</a>
     <a href="#admin-forms"><span aria-hidden="true">＋</span>Cadastrar</a>
     <a href="#inventory"><span aria-hidden="true">▤</span>Equipamentos</a>
     <a class="menu-refresh" href="{{ url_for('admin') }}"><span aria-hidden="true">↻</span>Atualizar</a>
@@ -29,6 +30,11 @@
       <div class="overview-card overview-offline">
         <span class="overview-label">Offline</span>
         <strong>{{ map_nodes|length - online_count }}</strong>
+      </div>
+      <div class="overview-card overview-scheduler">
+        <span class="overview-label">Monitoramento automático</span>
+        <strong>{{ scheduler_interval }} s</strong>
+        <span class="muted">{{ 'Ativo' if scheduler_enabled else 'Inativo' }}</span>
       </div>
     </section>
 {% include "network_map.html" %}
@@ -92,6 +98,7 @@
                   <span class="device-inline-icon" aria-hidden="true">{{ device_types[host.device_type].icon }}</span>
                 {% endif %}
                 {{ host.name }} <span class="muted">{{ device_types[host.device_type].label }}</span>
+                <a class="history-link" href="{{ url_for('host_history', host_id=host.id) }}">Histórico</a>
               </td>
               <td class="mono">{{ host.address }}</td>
               <td>{{ host.username }}</td>

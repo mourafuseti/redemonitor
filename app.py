@@ -7,6 +7,7 @@ import secrets
 import socket
 import sqlite3
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any, Callable, TypeVar
 
@@ -194,6 +195,16 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE
             );
             CREATE INDEX IF NOT EXISTS hosts_user_id_idx ON hosts(user_id);
+            CREATE TABLE IF NOT EXISTS measurements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+                checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                online INTEGER NOT NULL CHECK (online IN (0, 1)),
+                ping_ms REAL,
+                open_ports INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS measurements_host_checked_idx
+                ON measurements(host_id, checked_at DESC);
             CREATE TABLE IF NOT EXISTS host_links (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 source_host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
@@ -236,6 +247,30 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             )
         database.commit()
 
+    def run_monitor_cycle() -> None:
+        database = get_db()
+        hosts = database.execute(
+            "SELECT id, address FROM hosts ORDER BY id"
+        ).fetchall()
+        for host in hosts:
+            try:
+                result = check_host(host["address"])
+                open_ports = (
+                    sum(port["is_open"] for port in result["ports"])
+                    if result["ports"]
+                    else None
+                )
+                record_measurement(
+                    host["id"], result["online"], result["ping_ms"], open_ports
+                )
+            except Exception:
+                app.logger.exception(
+                    "Falha ao monitorar o equipamento %s.", host["id"]
+                )
+        database.commit()
+
+    app.extensions["monitor_run_once"] = run_monitor_cycle
+
     with app.app_context():
         initialize_database()
 
@@ -264,6 +299,147 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             return view(*args, **kwargs)
 
         return wrapped  # type: ignore[return-value]
+
+    def parse_latency_ms(value: str | None) -> float | None:
+        if value is None:
+            return None
+        match = re.search(r"([\d.,]+)", value)
+        return float(match.group(1).replace(",", ".")) if match else None
+
+    def record_measurement(
+        host_id: int,
+        online: bool,
+        ping_ms: str | None,
+        open_ports: int | None = None,
+    ) -> None:
+        get_db().execute(
+            "INSERT INTO measurements (host_id, online, ping_ms, open_ports) "
+            "VALUES (?, ?, ?, ?)",
+            (host_id, int(online), parse_latency_ms(ping_ms), open_ports),
+        )
+        get_db().execute(
+            """
+            DELETE FROM measurements
+            WHERE host_id = ?
+              AND id NOT IN (
+                  SELECT id FROM measurements
+                  WHERE host_id = ?
+                  ORDER BY checked_at DESC, id DESC
+                  LIMIT 100
+              )
+            """,
+            (host_id, host_id),
+        )
+
+    def build_map_view(hosts: list[sqlite3.Row]) -> tuple[
+        list[dict[str, Any]],
+        list[dict[str, Any]],
+        int,
+        int,
+    ]:
+        database = get_db()
+        column_count = min(4, max(1, math.ceil(math.sqrt(len(hosts) * 1.5))))
+        row_count = math.ceil(len(hosts) / column_count) if hosts else 0
+        map_height = max(650, row_count * 150 + 100)
+        map_nodes = []
+        for index, host in enumerate(hosts):
+            column = index % column_count
+            row = index // column_count
+            default_x = (
+                500
+                if column_count == 1
+                else 130 + column * 740 / (column_count - 1)
+            )
+            default_y = 100 + row * 150
+            online, ping_ms, ping_error = ping_host(host["address"])
+            record_measurement(host["id"], online, ping_ms)
+            node = dict(host)
+            node.update(
+                {
+                    "device_icon": DEVICE_TYPES[host["device_type"]]["icon"],
+                    "device_image": DEVICE_TYPES[host["device_type"]].get("image"),
+                    "device_label": DEVICE_TYPES[host["device_type"]]["label"],
+                    "online": online,
+                    "ping_ms": ping_ms,
+                    "ping_error": ping_error,
+                    "x": host["map_x"] if host["map_x"] is not None else default_x,
+                    "y": host["map_y"] if host["map_y"] is not None else default_y,
+                }
+            )
+            map_nodes.append(node)
+        database.commit()
+        nodes_by_id = {node["id"]: node for node in map_nodes}
+        map_links = []
+        links = database.execute(
+            "SELECT id, source_host_id, target_host_id "
+            "FROM host_links ORDER BY id"
+        ).fetchall()
+        for link in links:
+            if (
+                link["source_host_id"] not in nodes_by_id
+                or link["target_host_id"] not in nodes_by_id
+            ):
+                continue
+            source = nodes_by_id[link["source_host_id"]]
+            target = nodes_by_id[link["target_host_id"]]
+            map_links.append(
+                {
+                    "id": link["id"],
+                    "source_id": source["id"],
+                    "target_id": target["id"],
+                    "source_name": source["name"],
+                    "target_name": target["name"],
+                    "source_x": source["x"],
+                    "source_y": source["y"],
+                    "target_x": target["x"],
+                    "target_y": target["y"],
+                    "online": source["online"] and target["online"],
+                }
+            )
+        online_count = sum(node["online"] for node in map_nodes)
+        return map_nodes, map_links, map_height, online_count
+
+    monitor_interval = 60
+    try:
+        monitor_interval = max(
+            5,
+            int(os.environ.get("NETMON_MONITOR_INTERVAL_SECONDS", "60")),
+        )
+    except ValueError:
+        app.logger.warning(
+            "NETMON_MONITOR_INTERVAL_SECONDS inválido; usando 60 segundos."
+        )
+
+    scheduler_enabled = (
+        os.environ.get("NETMON_SCHEDULER") == "1"
+        and not app.config.get("TESTING")
+    )
+    if scheduler_enabled:
+        stop_event = threading.Event()
+
+        def monitor_loop() -> None:
+            with app.app_context():
+                while True:
+                    try:
+                        run_monitor_cycle()
+                    except Exception:
+                        app.logger.exception(
+                            "Falha geral no ciclo automático de monitoramento."
+                        )
+                    if stop_event.wait(monitor_interval):
+                        break
+
+        monitor_thread = threading.Thread(
+            target=monitor_loop,
+            name="rede-monitor-scheduler",
+            daemon=True,
+        )
+        monitor_thread.start()
+        app.extensions["monitor_scheduler"] = {
+            "thread": monitor_thread,
+            "stop": stop_event,
+            "interval": monitor_interval,
+        }
 
     def admin_required(view: F) -> F:
         @functools.wraps(view)
@@ -325,15 +501,101 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             "WHERE user_id = ? ORDER BY name",
             (g.user["id"],),
         ).fetchall()
-        monitored_hosts = [
-            {"id": host["id"], "name": host["name"], "address": host["address"],
-             "device_icon": DEVICE_TYPES[host["device_type"]]["icon"],
-             "device_image": DEVICE_TYPES[host["device_type"]].get("image"),
-             "device_label": DEVICE_TYPES[host["device_type"]]["label"],
-             **check_host(host["address"])}
-            for host in hosts
-        ]
+        monitored_hosts = []
+        database = get_db()
+        for host in hosts:
+            result = check_host(host["address"])
+            open_ports = (
+                sum(port["is_open"] for port in result["ports"])
+                if result["ports"]
+                else None
+            )
+            record_measurement(
+                host["id"], result["online"], result["ping_ms"], open_ports
+            )
+            monitored_hosts.append(
+                {
+                    "id": host["id"],
+                    "name": host["name"],
+                    "address": host["address"],
+                    "device_icon": DEVICE_TYPES[host["device_type"]]["icon"],
+                    "device_image": DEVICE_TYPES[host["device_type"]].get("image"),
+                    "device_label": DEVICE_TYPES[host["device_type"]]["label"],
+                    **result,
+                }
+            )
+        database.commit()
         return render_template("dashboard.html", hosts=monitored_hosts)
+
+    @app.get("/mapa")
+    @login_required
+    def network_map_page() -> Any:
+        database = get_db()
+        if g.user["role"] == "admin":
+            hosts = database.execute(
+                """
+                SELECT hosts.id, hosts.name, hosts.address, hosts.device_type,
+                       hosts.map_x, hosts.map_y, users.username
+                FROM hosts JOIN users ON users.id = hosts.user_id
+                ORDER BY users.username, hosts.name
+                """
+            ).fetchall()
+        else:
+            hosts = database.execute(
+                """
+                SELECT hosts.id, hosts.name, hosts.address, hosts.device_type,
+                       hosts.map_x, hosts.map_y, users.username
+                FROM hosts JOIN users ON users.id = hosts.user_id
+                WHERE hosts.user_id = ?
+                ORDER BY hosts.name
+                """,
+                (g.user["id"],),
+            ).fetchall()
+        map_nodes, map_links, map_height, online_count = build_map_view(hosts)
+        return render_template(
+            "mapa.html",
+            map_nodes=map_nodes,
+            map_links=map_links,
+            map_height=map_height,
+            online_count=online_count,
+            editable=False,
+        )
+
+    @app.get("/history/<int:host_id>")
+    @login_required
+    def host_history(host_id: int) -> Any:
+        database = get_db()
+        host = database.execute(
+            "SELECT id, name, address, device_type, user_id FROM hosts WHERE id = ?",
+            (host_id,),
+        ).fetchone()
+        if host is None:
+            abort(404)
+        if g.user["role"] != "admin" and host["user_id"] != g.user["id"]:
+            abort(403)
+        measurement_rows = database.execute(
+            """
+            SELECT checked_at, online, ping_ms, open_ports
+            FROM measurements
+            WHERE host_id = ?
+            ORDER BY checked_at DESC, id DESC
+            LIMIT 100
+            """,
+            (host_id,),
+        ).fetchall()
+        measurements = [
+            dict(row) for row in reversed(measurement_rows)
+        ]
+        return render_template(
+            "history.html",
+            host={
+                "id": host["id"],
+                "name": host["name"],
+                "address": host["address"],
+                "device_label": DEVICE_TYPES[host["device_type"]]["label"],
+            },
+            measurements=measurements,
+        )
 
     @app.get("/admin")
     @admin_required
@@ -350,61 +612,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             ORDER BY users.username, hosts.name
             """
         ).fetchall()
-        column_count = min(4, max(1, math.ceil(math.sqrt(len(hosts) * 1.5))))
-        row_count = math.ceil(len(hosts) / column_count) if hosts else 0
-        map_height = max(650, row_count * 150 + 100)
-        map_nodes = []
-        for index, host in enumerate(hosts):
-            column = index % column_count
-            row = index // column_count
-            default_x = (
-                500
-                if column_count == 1
-                else 130 + column * 740 / (column_count - 1)
-            )
-            default_y = 100 + row * 150
-            online, ping_ms, ping_error = ping_host(host["address"])
-            node = dict(host)
-            node.update(
-                {
-                    "device_icon": DEVICE_TYPES[host["device_type"]]["icon"],
-                    "device_image": DEVICE_TYPES[host["device_type"]].get("image"),
-                    "device_label": DEVICE_TYPES[host["device_type"]]["label"],
-                    "online": online,
-                    "ping_ms": ping_ms,
-                    "ping_error": ping_error,
-                    "x": host["map_x"] if host["map_x"] is not None else default_x,
-                    "y": host["map_y"] if host["map_y"] is not None else default_y,
-                }
-            )
-            map_nodes.append(node)
-        nodes_by_id = {node["id"]: node for node in map_nodes}
-        map_links = []
-        links = database.execute(
-            """
-            SELECT id, source_host_id, target_host_id
-            FROM host_links
-            ORDER BY id
-            """
-        ).fetchall()
-        for link in links:
-            source = nodes_by_id[link["source_host_id"]]
-            target = nodes_by_id[link["target_host_id"]]
-            map_links.append(
-                {
-                    "id": link["id"],
-                    "source_id": source["id"],
-                    "target_id": target["id"],
-                    "source_name": source["name"],
-                    "target_name": target["name"],
-                    "source_x": source["x"],
-                    "source_y": source["y"],
-                    "target_x": target["x"],
-                    "target_y": target["y"],
-                    "online": source["online"] and target["online"],
-                }
-            )
-        online_count = sum(node["online"] for node in map_nodes)
+        map_nodes, map_links, map_height, online_count = build_map_view(hosts)
         return render_template(
             "admin.html",
             clients=clients,
@@ -414,6 +622,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             map_links=map_links,
             map_height=map_height,
             online_count=online_count,
+            scheduler_enabled=scheduler_enabled,
+            scheduler_interval=monitor_interval,
+            editable=True,
         )
 
     @app.post("/admin/clients")
@@ -552,5 +763,6 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
 
 if __name__ == "__main__":
+    os.environ["NETMON_SCHEDULER"] = "1"
     app = create_app()
     app.run(host="127.0.0.1", port=5000, debug=False)

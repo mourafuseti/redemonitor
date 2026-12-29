@@ -7,8 +7,8 @@
     <span class="count">{{ map_nodes|length }}</span>
   </div>
   <div class="map-toolbar">
-    <p class="muted">Arraste os equipamentos para organizar o mapa. As ligações são definidas manualmente.</p>
-    {% if map_nodes|length > 1 %}
+    <p class="muted">{{ 'Arraste os equipamentos para organizar o mapa. As ligações são definidas manualmente.' if editable else 'Visualização ampliada da topologia. Atualize a página para consultar o estado novamente.' }}</p>
+    {% if editable and map_nodes|length > 1 %}
       <form method="post" action="{{ url_for('create_map_link') }}" class="map-link-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label class="sr-only" for="map-source">Primeiro equipamento</label>
@@ -39,8 +39,7 @@
       <div id="network-map-canvas"
            class="network-map-canvas"
            data-height="{{ map_height }}"
-           data-position-url="{{ url_for('update_map_position') }}"
-           data-csrf-token="{{ csrf_token() }}"
+           {% if editable %}data-position-url="{{ url_for('update_map_position') }}" data-csrf-token="{{ csrf_token() }}"{% endif %}
            style="height: {{ map_height }}px">
         <svg class="map-links" viewBox="0 0 1000 {{ map_height }}" preserveAspectRatio="none" aria-label="Ligações entre equipamentos">
           {% for link in map_links %}
@@ -92,7 +91,7 @@
       <p class="muted">Cadastre equipamentos para começar a montar a topologia.</p>
     </div>
   {% endif %}
-  {% if map_links %}
+  {% if editable and map_links %}
     <div class="map-link-list">
       <h3>Ligações cadastradas</h3>
       {% for link in map_links %}
@@ -107,6 +106,6 @@
     </div>
   {% endif %}
 </section>
-{% if map_nodes %}
+{% if editable and map_nodes %}
   <script src="{{ url_for('static', filename='map.js') }}" defer></script>
 {% endif %}
