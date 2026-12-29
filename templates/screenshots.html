@@ -7,8 +7,10 @@
     <h1>Galeria de screenshots</h1>
     <p class="muted">Imagens PNG salvas localmente em static/screenshots.</p>
   </div>
-  <form method="post" action="{{ url_for('capture_screenshots') }}">
+  <form method="post" action="{{ url_for('capture_screenshots') }}" class="screenshot-capture-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="capture-admin-password">Senha atual do administrador</label>
+    <input id="capture-admin-password" name="admin_password" type="password" autocomplete="current-password" required>
     <button class="button button-primary" type="submit">Capturar todas</button>
   </form>
 </div>

@@ -793,6 +793,47 @@ class MonitorAppTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json(), {"status": "ok"})
 
+    def test_admin_config_persists_telegram_and_smtp(self) -> None:
+        self.login("admin", "secure-test-password")
+        response = self.client.post(
+            "/admin/config",
+            data={
+                "csrf_token": self.token(),
+                "telegram_chat_id": "-100123",
+                "telegram_token": "new-token",
+                "smtp_host": "smtp.test",
+                "smtp_port": "587",
+                "smtp_from": "monitor@test.local",
+                "smtp_to": "admin@test.local",
+                "smtp_user": "monitor",
+                "smtp_password": "smtp-password",
+                "smtp_tls": "1",
+                "smtp_ssl": "0",
+                "monitor_interval": "90",
+                "queue_enabled": "0",
+                "redis_url": "redis://127.0.0.1:6379/0",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            self.query(
+                "SELECT value FROM settings WHERE key = ?", ("telegram_chat_id",)
+            )[0],
+            "-100123",
+        )
+        self.assertEqual(
+            self.query(
+                "SELECT value FROM settings WHERE key = ?", ("telegram_token",)
+            )[0],
+            "new-token",
+        )
+        self.assertEqual(
+            self.query(
+                "SELECT value FROM settings WHERE key = ?", ("smtp_host",)
+            )[0],
+            "smtp.test",
+        )
+
     def test_admin_map_shows_equipment_type_and_ping(self) -> None:
         self.login("admin", "secure-test-password")
         self.client.post(

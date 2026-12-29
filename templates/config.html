@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Configurações · Rede Monitor{% endblock %}
+{% block content %}
+<div class="admin-layout">
+<nav class="dashboard-menu" aria-label="Menu do administrador">
+  <div class="menu-title">MENU</div>
+  <a href="{{ url_for('admin_map') }}"><span aria-hidden="true">⌘</span>Mapa</a>
+  {% if g.user.role in ['admin', 'operator'] %}
+    <a href="{{ url_for('admin_register') }}"><span aria-hidden="true">＋</span>Cadastrar</a>
+  {% endif %}
+  {% if g.user.role == 'admin' %}
+    <a href="{{ url_for('admin_users') }}"><span aria-hidden="true">👤</span>Usuários</a>
+  {% endif %}
+  <a href="{{ url_for('admin_inventory') }}"><span aria-hidden="true">▤</span>Equipamentos</a>
+  <a href="{{ url_for('admin_config') }}" class="menu-active"><span aria-hidden="true">⚙</span>Configurações</a>
+</nav>
+<div class="admin-main">
+<div class="heading-row">
+  <div><div class="eyebrow">CONFIGURAÇÕES</div><h1>Telegram, e-mail e monitoramento</h1><p class="muted">Valores persistidos no SQLite. Senhas/tokens em branco mantêm o valor atual.</p></div>
+</div>
+<form method="post" action="{{ url_for('save_admin_config') }}" class="config-grid">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <section class="panel">
+    <h2>Telegram</h2>
+    <label for="telegram-token">Token do bot</label>
+    <input id="telegram-token" name="telegram_token" type="password" placeholder="Em branco mantém o atual">
+    <label class="config-clear"><input name="clear_telegram_token" type="checkbox" value="1"> Limpar token salvo</label>
+    <label for="telegram-chat">Chat ID</label>
+    <input id="telegram-chat" name="telegram_chat_id" value="{{ settings.telegram_chat_id }}" placeholder="-100...">
+  </section>
+  <section class="panel">
+    <h2>SMTP / E-mail</h2>
+    <label for="smtp-host">Servidor</label><input id="smtp-host" name="smtp_host" value="{{ settings.smtp_host }}">
+    <label for="smtp-port">Porta</label><input id="smtp-port" name="smtp_port" value="{{ settings.smtp_port or '587' }}">
+    <label for="smtp-from">Remetente</label><input id="smtp-from" name="smtp_from" value="{{ settings.smtp_from }}">
+    <label for="smtp-to">Destinatários</label><input id="smtp-to" name="smtp_to" value="{{ settings.smtp_to }}" placeholder="admin@exemplo.com, outro@exemplo.com">
+    <label for="smtp-user">Usuário SMTP</label><input id="smtp-user" name="smtp_user" value="{{ settings.smtp_user }}">
+    <label for="smtp-password">Senha SMTP</label><input id="smtp-password" name="smtp_password" type="password" placeholder="Em branco mantém a atual">
+    <label class="config-clear"><input name="clear_smtp_password" type="checkbox" value="1"> Limpar senha SMTP</label>
+    <label class="config-clear"><input name="smtp_tls" type="checkbox" value="1" {% if settings.smtp_tls != '0' %}checked{% endif %}> STARTTLS</label>
+    <label class="config-clear"><input name="smtp_ssl" type="checkbox" value="1" {% if settings.smtp_ssl == '1' %}checked{% endif %}> SMTP SSL</label>
+  </section>
+  <section class="panel">
+    <h2>Scheduler e fila</h2>
+    <label for="monitor-interval">Intervalo em segundos</label><input id="monitor-interval" name="monitor_interval" value="{{ settings.monitor_interval or '60' }}" inputmode="numeric">
+    <label class="config-clear"><input name="queue_enabled" type="checkbox" value="1" {% if settings.queue_enabled == '1' %}checked{% endif %}> Usar fila RQ/Redis</label>
+    <label for="redis-url">URL Redis</label><input id="redis-url" name="redis_url" value="{{ settings.redis_url or 'redis://127.0.0.1:6379/0' }}">
+  </section>
+  <button class="button button-primary config-submit" type="submit">Salvar configurações</button>
+</form>
+</div>
+</div>
+{% endblock %}

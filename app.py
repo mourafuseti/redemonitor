@@ -252,6 +252,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             );
             CREATE INDEX IF NOT EXISTS audit_logs_created_idx
                 ON audit_logs(created_at DESC);
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
             CREATE TABLE IF NOT EXISTS host_links (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 source_host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
@@ -361,6 +366,20 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
     app.extensions["monitor_run_once"] = run_monitor_cycle
 
+    def read_setting(key: str, default: str = "") -> str:
+        database = sqlite3.connect(app.config["DATABASE"])
+        try:
+            row = database.execute(
+                "SELECT value FROM settings WHERE key = ?", (key,)
+            ).fetchone()
+            return row[0] if row else default
+        finally:
+            database.close()
+
+    def config_value(key: str, env_name: str, default: str = "") -> str:
+        stored = read_setting(key, "")
+        return stored if stored else os.environ.get(env_name, default)
+
     with app.app_context():
         initialize_database()
 
@@ -446,8 +465,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         )
 
     def send_telegram_alert(message: str) -> bool:
-        token = os.environ.get("NETMON_TELEGRAM_BOT_TOKEN", "").strip()
-        chat_id = os.environ.get("NETMON_TELEGRAM_CHAT_ID", "").strip()
+        token = config_value(
+            "telegram_token", "NETMON_TELEGRAM_BOT_TOKEN"
+        ).strip()
+        chat_id = config_value(
+            "telegram_chat_id", "NETMON_TELEGRAM_CHAT_ID"
+        ).strip()
         if not token or not chat_id:
             return False
         url = f"https://api.telegram.org/bot{token}/sendMessage"
@@ -472,13 +495,13 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             return False
 
     def send_email_alert(subject: str, message: str) -> bool:
-        host = os.environ.get("NETMON_SMTP_HOST", "").strip()
-        sender = os.environ.get("NETMON_SMTP_FROM", "").strip()
-        recipients = os.environ.get("NETMON_SMTP_TO", "").strip()
+        host = config_value("smtp_host", "NETMON_SMTP_HOST").strip()
+        sender = config_value("smtp_from", "NETMON_SMTP_FROM").strip()
+        recipients = config_value("smtp_to", "NETMON_SMTP_TO").strip()
         if not host or not sender or not recipients:
             return False
         try:
-            port = int(os.environ.get("NETMON_SMTP_PORT", "587"))
+            port = int(config_value("smtp_port", "NETMON_SMTP_PORT", "587"))
         except ValueError:
             app.logger.error("NETMON_SMTP_PORT inválido.")
             return False
@@ -487,10 +510,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         email["From"] = sender
         email["To"] = recipients
         email.set_content(message)
-        username = os.environ.get("NETMON_SMTP_USER", "").strip()
-        password = os.environ.get("NETMON_SMTP_PASSWORD", "")
-        use_ssl = os.environ.get("NETMON_SMTP_SSL") == "1"
-        use_tls = os.environ.get("NETMON_SMTP_TLS", "1") == "1"
+        username = config_value("smtp_user", "NETMON_SMTP_USER").strip()
+        password = config_value("smtp_password", "NETMON_SMTP_PASSWORD")
+        use_ssl = config_value("smtp_ssl", "NETMON_SMTP_SSL", "0") == "1"
+        use_tls = config_value("smtp_tls", "NETMON_SMTP_TLS", "1") == "1"
         try:
             smtp_class = smtplib.SMTP_SSL if use_ssl else smtplib.SMTP
             with smtp_class(host, port, timeout=8) as smtp:
@@ -506,13 +529,15 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
     def send_alerts(subject: str, message: str) -> None:
         telegram_configured = bool(
-            os.environ.get("NETMON_TELEGRAM_BOT_TOKEN", "").strip()
-            and os.environ.get("NETMON_TELEGRAM_CHAT_ID", "").strip()
+            config_value("telegram_token", "NETMON_TELEGRAM_BOT_TOKEN").strip()
+            and config_value(
+                "telegram_chat_id", "NETMON_TELEGRAM_CHAT_ID"
+            ).strip()
         )
         email_configured = bool(
-            os.environ.get("NETMON_SMTP_HOST", "").strip()
-            and os.environ.get("NETMON_SMTP_FROM", "").strip()
-            and os.environ.get("NETMON_SMTP_TO", "").strip()
+            config_value("smtp_host", "NETMON_SMTP_HOST").strip()
+            and config_value("smtp_from", "NETMON_SMTP_FROM").strip()
+            and config_value("smtp_to", "NETMON_SMTP_TO").strip()
         )
         if telegram_configured:
             send_telegram_alert(message)
@@ -669,7 +694,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     try:
         monitor_interval = max(
             5,
-            int(os.environ.get("NETMON_MONITOR_INTERVAL_SECONDS", "60")),
+            int(config_value(
+                "monitor_interval",
+                "NETMON_MONITOR_INTERVAL_SECONDS",
+                "60",
+            )),
         )
     except ValueError:
         app.logger.warning(
@@ -681,11 +710,13 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         and not app.config.get("TESTING")
     )
     queue_enabled = (
-        os.environ.get("NETMON_QUEUE") == "1"
+        config_value("queue_enabled", "NETMON_QUEUE", "0") == "1"
         and not app.config.get("TESTING")
     )
-    redis_url = os.environ.get(
-        "NETMON_REDIS_URL", "redis://127.0.0.1:6379/0"
+    redis_url = config_value(
+        "redis_url",
+        "NETMON_REDIS_URL",
+        "redis://127.0.0.1:6379/0",
     )
 
     def enqueue_monitor_cycle() -> None:
@@ -709,7 +740,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             with app.app_context():
                 while True:
                     try:
-                        if queue_enabled:
+                        if config_value(
+                            "queue_enabled", "NETMON_QUEUE", "0"
+                        ) == "1":
                             enqueue_monitor_cycle()
                         else:
                             run_monitor_cycle()
@@ -717,7 +750,15 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         app.logger.exception(
                             "Falha geral no ciclo automático de monitoramento."
                         )
-                    if stop_event.wait(monitor_interval):
+                    interval = max(
+                        5,
+                        int(config_value(
+                            "monitor_interval",
+                            "NETMON_MONITOR_INTERVAL_SECONDS",
+                            str(monitor_interval),
+                        )),
+                    )
+                    if stop_event.wait(interval):
                         break
 
         monitor_thread = threading.Thread(
@@ -808,11 +849,18 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @app.post("/screenshots/capture")
     @admin_required
     def capture_screenshots() -> Any:
+        admin_password = request.form.get("admin_password", "")
+        if not admin_password:
+            flash("Informe a senha atual do administrador.", "error")
+            return redirect(url_for("screenshots_page"))
         script = Path(app.root_path) / "capture_screenshots.py"
+        environment = os.environ.copy()
+        environment["NETMON_CAPTURE_ADMIN_PASSWORD"] = admin_password
         try:
             result = subprocess.run(
                 [sys.executable, str(script)],
                 cwd=app.root_path,
+                env=environment,
                 capture_output=True,
                 text=True,
                 timeout=180,
@@ -824,7 +872,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             return redirect(url_for("screenshots_page"))
         if result.returncode != 0:
             app.logger.error("Falha na captura: %s", result.stderr)
-            flash("A captura falhou. Confira o log.", "error")
+            flash(
+                "A captura falhou. Confirme a senha do admin e confira o log.",
+                "error",
+            )
         else:
             flash("Capturas salvas em static/screenshots.", "success")
         return redirect(url_for("screenshots_page"))
@@ -1494,6 +1545,92 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @admin_or_operator_viewer_required
     def admin() -> Any:
         return redirect(url_for("admin_map"))
+
+    @app.get("/admin/config")
+    @admin_required
+    def admin_config() -> Any:
+        settings = {
+            key: read_setting(key)
+            for key in (
+                "telegram_token",
+                "telegram_chat_id",
+                "smtp_host",
+                "smtp_port",
+                "smtp_from",
+                "smtp_to",
+                "smtp_user",
+                "smtp_password",
+                "smtp_tls",
+                "smtp_ssl",
+                "monitor_interval",
+                "queue_enabled",
+                "redis_url",
+            )
+        }
+        return render_template(
+            "config.html",
+            settings=settings,
+            section="config",
+            section_title="Configurações",
+        )
+
+    @app.post("/admin/config")
+    @admin_required
+    def save_admin_config() -> Any:
+        fields = (
+            "telegram_chat_id",
+            "smtp_host",
+            "smtp_port",
+            "smtp_from",
+            "smtp_to",
+            "smtp_user",
+            "monitor_interval",
+            "redis_url",
+        )
+        database = get_db()
+        for key in fields:
+            value = request.form.get(key, "").strip()
+            database.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+                "updated_at = CURRENT_TIMESTAMP",
+                (key, value),
+            )
+        secret_fields = ("telegram_token", "smtp_password")
+        for key in secret_fields:
+            value = request.form.get(key, "")
+            clear = request.form.get(f"clear_{key}") == "1"
+            if clear:
+                database.execute("DELETE FROM settings WHERE key = ?", (key,))
+            elif value:
+                database.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+                    "updated_at = CURRENT_TIMESTAMP",
+                    (key, value),
+                )
+        database.execute(
+            "INSERT INTO settings (key, value) VALUES ('smtp_tls', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+            "updated_at = CURRENT_TIMESTAMP",
+            ("1" if request.form.get("smtp_tls") == "1" else "0",),
+        )
+        database.execute(
+            "INSERT INTO settings (key, value) VALUES ('smtp_ssl', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+            "updated_at = CURRENT_TIMESTAMP",
+            ("1" if request.form.get("smtp_ssl") == "1" else "0",),
+        )
+        database.execute(
+            "INSERT INTO settings (key, value) VALUES ('queue_enabled', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+            "updated_at = CURRENT_TIMESTAMP",
+            ("1" if request.form.get("queue_enabled") == "1" else "0",),
+        )
+        database.commit()
+        record_audit(g.user["id"], "save_config", "Configurações atualizadas")
+        flash("Configurações salvas.", "success")
+        return redirect(url_for("admin_config"))
 
     @app.get("/admin/map")
     @admin_or_operator_viewer_required

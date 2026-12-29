@@ -31,12 +31,15 @@ Repositório: <https://github.com/mourafuseti/redemonitor>
 - Área administrativa mostra o mapa visual da rede.
 - Página `/mapa` mostra somente a topologia em visualização separada.
 - Página `/screenshots` mostra galeria PNG e captura todas as páginas selecionadas.
+- `/admin/config` configura Telegram, SMTP/e-mail, scheduler e fila RQ/Redis persistidos no SQLite.
+- A configuração Telegram/SMTP é editada em `/admin/config`; token/senha em branco mantêm o valor atual.
+- O botão “Capturar todas” pede a senha atual do administrador e envia essa senha somente ao processo Playwright.
 - As 10 imagens PNG atuais estão versionadas em `static/screenshots/` para quem visualizar o GitHub.
 - Cliente vê no `/mapa` somente os próprios equipamentos; administrador vê todos.
 - `/mapa` possui botões `−` e `+` para ajustar o zoom, útil com muitos equipamentos.
 - O mapa administrativo também possui botões `−` e `+`; o zoom é visual e não altera posições salvas.
 - O mapa possui busca, filtro por cliente, ajustar à seleção, fullscreen, mini-mapa e agrupamento visual por cliente no `/mapa`.
-- O zoom usa canvas físico rolável: a grade permanece fixa, barras horizontais/verticais ficam disponíveis e o fundo vazio pode ser arrastado para panear.
+- O zoom usa canvas físico rolável: o canvas ocupa toda a largura lateral, a grade permanece fixa, barras horizontais/verticais ficam disponíveis e o fundo vazio pode ser arrastado para panear.
 - O administrador pode arrastar nós, salvar posições e criar/remover ligações manuais.
 - A cor de uma ligação representa o estado ping dos dois equipamentos conectados; ela não testa a conexão direta entre eles.
 - O tipo roteador usa uma ilustração SVG local.

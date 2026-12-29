@@ -7,23 +7,25 @@
   if (!stage || !canvas || !zoomOut || !zoomIn || !zoomValue) return;
 
   const mapHeight = Number(stage.dataset.height);
-  const baseCanvasWidth = 1000;
+  const viewport = document.querySelector(".map-viewport");
   const minimum = 0.7;
   const maximum = 2;
   const step = 0.1;
   let zoom = 1;
 
   function render() {
-    const width = Math.round(baseCanvasWidth * zoom);
-    const height = Math.round(mapHeight * zoom);
-    canvas.style.transform = "none";
+    const viewportWidth = Math.max(1000, viewport?.clientWidth || 1000);
+    const width = Math.round(viewportWidth);
+    const height = Math.round(mapHeight);
+    canvas.style.transform = `scale(${zoom})`;
+    canvas.style.transformOrigin = "top left";
     canvas.style.width = `${width}px`;
     canvas.style.height = `${height}px`;
-    canvas.style.backgroundSize = "25px 25px";
-    stage.style.width = `${width}px`;
-    stage.style.height = `${height}px`;
+    canvas.style.backgroundSize = `${25 / zoom}px ${25 / zoom}px`;
+    stage.style.width = `${Math.round(viewportWidth * Math.max(1, zoom))}px`;
+    stage.style.height = `${Math.round(mapHeight * Math.max(1, zoom))}px`;
     canvas.querySelectorAll(".map-node").forEach((node) => {
-      node.style.transform = `translate(-50%, -50%) scale(${zoom})`;
+      node.style.transform = "translate(-50%, -50%)";
       node.style.transformOrigin = "center center";
     });
     zoomValue.textContent = `${Math.round(zoom * 100)}%`;
@@ -42,9 +44,8 @@
   }
 
   function fitToBounds(bounds) {
-    const viewport = document.querySelector(".map-viewport");
     if (!viewport) return;
-    const baseWidth = canvas.getBoundingClientRect().width / zoom;
+    const baseWidth = viewport.clientWidth;
     const boundWidth = (bounds.maxX - bounds.minX + 240) / 1000 * baseWidth;
     const boundHeight = (bounds.maxY - bounds.minY + 180) / mapHeight * canvas.getBoundingClientRect().height / zoom;
     const desired = Math.max(
@@ -73,5 +74,6 @@
     get: () => zoom,
     fit: fitToBounds,
   };
+  window.addEventListener("resize", render);
   render();
 }());

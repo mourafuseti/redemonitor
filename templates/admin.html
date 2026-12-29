@@ -14,6 +14,7 @@
     <a href="{{ url_for('admin_map') }}" class="{{ 'menu-active' if section == 'map' else '' }}"><span aria-hidden="true">⌘</span>Mapa</a>
     <a href="{{ url_for('network_map_page') }}"><span aria-hidden="true">⛶</span>Mapa separado</a>
     <a href="{{ url_for('health_dashboard') }}"><span aria-hidden="true">♥</span>Saúde da rede</a>
+    <a href="{{ url_for('admin_config') }}" class="{{ 'menu-active' if section == 'config' else '' }}"><span aria-hidden="true">⚙</span>Configurações</a>
     {% if g.user.role == 'admin' %}
       <a href="{{ url_for('audit_page') }}"><span aria-hidden="true">◉</span>Auditoria</a>
     {% endif %}

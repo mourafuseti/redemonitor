@@ -67,8 +67,8 @@
       dot.setAttribute("fill", node.style.display === "none" ? "#344765" : "#6ee7b7");
       miniSvg.appendChild(dot);
     });
-    const width = viewport.scrollWidth;
-    const height = viewport.scrollHeight;
+    const width = Math.max(1, viewport.scrollWidth);
+    const height = Math.max(1, viewport.scrollHeight);
     miniViewport.style.left = `${viewport.scrollLeft / width * 100}%`;
     miniViewport.style.top = `${viewport.scrollTop / height * 100}%`;
     miniViewport.style.width = `${viewport.clientWidth / width * 100}%`;
