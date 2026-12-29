@@ -17,6 +17,8 @@ Repositório: <https://github.com/mourafuseti/redemonitor>
 - Área administrativa mostra o mapa visual da rede.
 - Página `/mapa` mostra somente a topologia em visualização separada.
 - Cliente vê no `/mapa` somente os próprios equipamentos; administrador vê todos.
+- `/mapa` possui botões `−` e `+` para ajustar o zoom, útil com muitos equipamentos.
+- O mapa administrativo também possui botões `−` e `+`; o zoom é visual e não altera posições salvas.
 - O administrador pode arrastar nós, salvar posições e criar/remover ligações manuais.
 - A cor de uma ligação representa o estado ping dos dois equipamentos conectados; ela não testa a conexão direta entre eles.
 - O tipo roteador usa uma ilustração SVG local.

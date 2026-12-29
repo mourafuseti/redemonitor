@@ -246,6 +246,10 @@ class MonitorAppTests(unittest.TestCase):
         self.assertIn("Servidor", page)
         self.assertIn("5 ms", page)
         self.assertIn("dashboard-menu", page)
+        self.assertIn('aria-label="Diminuir zoom"', page)
+        self.assertIn('aria-label="Aumentar zoom"', page)
+        self.assertIn("zoom.js", page)
+        self.assertIn("map.js", page)
         self.assertLess(
             page.index('<section class="panel network-map"'),
             page.index('<div class="admin-grid" id="admin-forms">'),

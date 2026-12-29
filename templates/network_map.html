@@ -8,6 +8,11 @@
   </div>
   <div class="map-toolbar">
     <p class="muted">{{ 'Arraste os equipamentos para organizar o mapa. As ligações são definidas manualmente.' if editable else 'Visualização ampliada da topologia. Atualize a página para consultar o estado novamente.' }}</p>
+    <div class="map-zoom-controls" aria-label="Controles de zoom">
+      <button id="map-zoom-out" class="button button-secondary" type="button" aria-label="Diminuir zoom">−</button>
+      <span id="map-zoom-value" class="mono" aria-live="polite">100%</span>
+      <button id="map-zoom-in" class="button button-secondary" type="button" aria-label="Aumentar zoom">+</button>
+    </div>
     {% if editable and map_nodes|length > 1 %}
       <form method="post" action="{{ url_for('create_map_link') }}" class="map-link-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -36,11 +41,12 @@
       <span><i class="legend-line legend-link-down"></i>Uma ponta sem resposta</span>
     </div>
     <div class="map-viewport">
-      <div id="network-map-canvas"
-           class="network-map-canvas"
-           data-height="{{ map_height }}"
-           {% if editable %}data-position-url="{{ url_for('update_map_position') }}" data-csrf-token="{{ csrf_token() }}"{% endif %}
-           style="height: {{ map_height }}px">
+      <div id="map-zoom-stage" class="map-zoom-stage" data-height="{{ map_height }}" style="height: {{ map_height }}px">
+        <div id="network-map-canvas"
+             class="network-map-canvas"
+             data-height="{{ map_height }}"
+             {% if editable %}data-position-url="{{ url_for('update_map_position') }}" data-csrf-token="{{ csrf_token() }}"{% endif %}
+             style="height: {{ map_height }}px">
         <svg class="map-links" viewBox="0 0 1000 {{ map_height }}" preserveAspectRatio="none" aria-label="Ligações entre equipamentos">
           {% for link in map_links %}
             <line class="map-link {{ 'map-link-up' if link.online else 'map-link-down' }}"
@@ -81,6 +87,7 @@
             <span class="map-node-ping">{{ node.ping_ms or 'Sem resposta' }}</span>
           </button>
         {% endfor %}
+        </div>
       </div>
     </div>
     <p id="map-feedback" class="map-feedback" role="status" aria-live="polite"></p>
@@ -108,4 +115,7 @@
 </section>
 {% if editable and map_nodes %}
   <script src="{{ url_for('static', filename='map.js') }}" defer></script>
+{% endif %}
+{% if map_nodes %}
+  <script src="{{ url_for('static', filename='zoom.js') }}" defer></script>
 {% endif %}
