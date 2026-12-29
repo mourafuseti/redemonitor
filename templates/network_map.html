@@ -13,6 +13,19 @@
       <span id="map-zoom-value" class="mono" aria-live="polite">100%</span>
       <button id="map-zoom-in" class="button button-secondary" type="button" aria-label="Aumentar zoom">+</button>
     </div>
+    <div class="map-view-controls">
+      <label class="sr-only" for="map-search">Buscar equipamento</label>
+      <input id="map-search" type="search" placeholder="Buscar nome ou IP">
+      <label class="sr-only" for="map-client-filter">Filtrar cliente</label>
+      <select id="map-client-filter">
+        <option value="">Todos os clientes</option>
+      </select>
+      <button id="map-fit" class="button button-secondary" type="button">Ajustar</button>
+      <button id="map-fullscreen" class="button button-secondary" type="button">Tela cheia</button>
+      {% if not editable %}
+        <button id="map-group" class="button button-secondary" type="button">Agrupar por cliente</button>
+      {% endif %}
+    </div>
     {% if editable and map_nodes|length > 1 %}
       <form method="post" action="{{ url_for('create_map_link') }}" class="map-link-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -66,6 +79,10 @@
                   data-node-id="{{ node.id }}"
                   data-x="{{ node.x }}"
                   data-y="{{ node.y }}"
+                  data-name="{{ node.name }}"
+                  data-address="{{ node.address }}"
+                  data-type="{{ node.device_label }}"
+                  data-username="{{ node.username }}"
                   aria-label="{{ node.name }}, {{ node.address }}, {{ 'online' if node.online else 'offline' }}"
                   style="left: {{ node.x / 10 }}%; top: {{ node.y / map_height * 100 }}%">
             <span class="map-node-icon" aria-hidden="true">
@@ -88,6 +105,10 @@
           </button>
         {% endfor %}
         </div>
+      </div>
+      <div id="map-mini" class="map-mini" aria-label="Mini-mapa">
+        <svg id="map-mini-svg" viewBox="0 0 1000 650" preserveAspectRatio="none"></svg>
+        <div id="map-mini-viewport" class="map-mini-viewport"></div>
       </div>
     </div>
     <p id="map-feedback" class="map-feedback" role="status" aria-live="polite"></p>
@@ -118,4 +139,5 @@
 {% endif %}
 {% if map_nodes %}
   <script src="{{ url_for('static', filename='zoom.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='map_view.js') }}" defer></script>
 {% endif %}

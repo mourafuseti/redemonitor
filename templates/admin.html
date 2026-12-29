@@ -13,7 +13,28 @@
     <div class="menu-title">MENU</div>
     <a href="#network-map"><span aria-hidden="true">⌘</span>Mapa</a>
     <a href="{{ url_for('network_map_page') }}"><span aria-hidden="true">⛶</span>Mapa separado</a>
+    <a href="{{ url_for('health_dashboard') }}"><span aria-hidden="true">♥</span>Saúde da rede</a>
+    {% if g.user.role == 'admin' %}
+      <a href="{{ url_for('audit_page') }}"><span aria-hidden="true">◉</span>Auditoria</a>
+    {% endif %}
+    <a href="{{ url_for('export_data', format='csv') }}"><span aria-hidden="true">⇩</span>Exportar CSV</a>
+    <a href="{{ url_for('export_data', format='json') }}"><span aria-hidden="true">⇩</span>Exportar JSON</a>
+    <a href="{{ url_for('export_data', format='pdf') }}"><span aria-hidden="true">⇩</span>Exportar PDF</a>
     <a href="#admin-forms"><span aria-hidden="true">＋</span>Cadastrar</a>
+    {% if g.user.role == 'admin' %}
+      <a href="#staff-users"><span aria-hidden="true">👤</span>Usuários</a>
+    {% endif %}
+    {% if g.user.role == 'admin' and audit_logs %}
+    <section class="panel audit-panel">
+      <h2>Últimos eventos de auditoria</h2>
+      <div class="table-wrap"><table><thead><tr><th>Data</th><th>Usuário</th><th>Ação</th><th>Detalhes</th></tr></thead><tbody>
+        {% for log in audit_logs %}
+          <tr><td class="mono">{{ log.created_at }}</td><td>{{ log.username or 'Sistema' }}</td><td>{{ log.action }}</td><td>{{ log.details }}</td></tr>
+        {% endfor %}
+      </tbody></table></div>
+      <a class="history-link" href="{{ url_for('audit_page') }}">Ver auditoria completa</a>
+    </section>
+    {% endif %}
     <a href="#inventory"><span aria-hidden="true">▤</span>Equipamentos</a>
     <a class="menu-refresh" href="{{ url_for('admin') }}"><span aria-hidden="true">↻</span>Atualizar</a>
   </nav>
@@ -35,9 +56,16 @@
         <span class="overview-label">Monitoramento automático</span>
         <strong>{{ scheduler_interval }} s</strong>
         <span class="muted">{{ 'Ativo' if scheduler_enabled else 'Inativo' }}</span>
+        <span class="muted">Fila: {{ 'Ativa' if queue_enabled else 'Inativa' }}</span>
+      </div>
+      <div class="overview-card overview-alerts">
+        <span class="overview-label">Alertas</span>
+        <strong>Telegram: {{ 'Ativo' if telegram_configured else 'Inativo' }}</strong>
+        <span class="muted">E-mail: {{ 'Ativo' if email_configured else 'Inativo' }}</span>
       </div>
     </section>
 {% include "network_map.html" %}
+{% if g.user.role in ['admin', 'operator'] %}
 <div class="admin-grid" id="admin-forms">
   <section class="panel">
     <h2>Novo cliente</h2>
@@ -79,6 +107,80 @@
     {% endif %}
   </section>
 </div>
+{% endif %}
+{% if g.user.role == 'admin' %}
+<section class="panel staff-panel" id="staff-users">
+  <h2>Usuários administrativos</h2>
+  <form method="post" action="{{ url_for('create_staff_user') }}" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="staff-username">Usuário</label>
+    <input id="staff-username" name="username" minlength="3" maxlength="64" required>
+    <label for="staff-password">Senha inicial</label>
+    <input id="staff-password" name="password" type="password" minlength="12" required>
+    <label for="staff-role">Papel</label>
+    <select id="staff-role" name="role" required>
+      <option value="admin">Administrador</option>
+      <option value="operator">Operador</option>
+      <option value="viewer">Visualizador</option>
+    </select>
+    <button class="button button-primary" type="submit">Criar usuário</button>
+  </form>
+  {% if staff_users %}
+    <div class="table-wrap staff-table">
+      <table><thead><tr><th>Usuário</th><th>Papel</th><th>Alterar</th></tr></thead><tbody>
+        {% for staff in staff_users %}
+          <tr>
+            <td>{{ staff.username }}</td>
+            <td>{{ staff.role }}</td>
+            <td>
+              <form method="post" action="{{ url_for('change_staff_role', user_id=staff.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <select name="role" aria-label="Papel de {{ staff.username }}">
+                  <option value="admin" {% if staff.role == 'admin' %}selected{% endif %}>Administrador</option>
+                  <option value="operator" {% if staff.role == 'operator' %}selected{% endif %}>Operador</option>
+                  <option value="viewer" {% if staff.role == 'viewer' %}selected{% endif %}>Visualizador</option>
+                </select>
+                <button class="button button-quiet" type="submit">Salvar</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody></table>
+    </div>
+  {% endif %}
+</section>
+{% endif %}
+{% if g.user.role in ['admin', 'operator'] %}
+<section class="panel discovery-panel" id="safe-discovery">
+  <h2>Descoberta segura</h2>
+  <p class="muted">Sonda somente os endereços da sub-rede informada, com máximo de 256 endereços. Use apenas em redes autorizadas.</p>
+  {% if clients %}
+    <form method="post" action="{{ url_for('discover_hosts') }}" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="discover-network">Sub-rede CIDR</label>
+      <input id="discover-network" name="network" placeholder="192.168.10.0/30" required>
+      <label for="discover-client">Associar ao cliente</label>
+      <select id="discover-client" name="client_id" required>
+        {% for client in clients %}
+          <option value="{{ client.id }}">{{ client.username }}</option>
+        {% endfor %}
+      </select>
+      <label for="discover-type">Tipo padrão</label>
+      <select id="discover-type" name="default_device_type" required>
+        {% for value, device in device_types.items() %}
+          {% if value != 'internet' %}
+            <option value="{{ value }}">{{ device.label }}</option>
+          {% endif %}
+        {% endfor %}
+      </select>
+      <label class="discovery-confirm"><input name="confirm" type="checkbox" value="1" required> Confirmo que tenho autorização para sondar esta sub-rede.</label>
+      <button class="button button-primary" type="submit">Sondar faixa autorizada</button>
+    </form>
+  {% else %}
+    <p class="muted">Crie um cliente antes de descobrir equipamentos.</p>
+  {% endif %}
+</section>
+{% endif %}
 <section class="panel inventory" id="inventory">
   <div class="section-heading">
     <h2>Equipamentos cadastrados</h2>

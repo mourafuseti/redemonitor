@@ -1,13 +1,25 @@
+import csv
 import functools
+import base64
+import hashlib
+import hmac
+import io
 import ipaddress
+import json
 import math
 import os
 import re
 import secrets
+import smtplib
 import socket
 import sqlite3
 import subprocess
 import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, Callable, TypeVar
 
@@ -20,9 +32,13 @@ from flask import (
     redirect,
     render_template,
     request,
+    Response,
     session,
     url_for,
 )
+from redis import Redis
+from redis.exceptions import RedisError
+from rq import Queue, Retry
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
@@ -205,6 +221,36 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             );
             CREATE INDEX IF NOT EXISTS measurements_host_checked_idx
                 ON measurements(host_id, checked_at DESC);
+            CREATE TABLE IF NOT EXISTS port_measurements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+                checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                port INTEGER NOT NULL,
+                is_open INTEGER NOT NULL CHECK (is_open IN (0, 1))
+            );
+            CREATE INDEX IF NOT EXISTS port_measurements_host_port_idx
+                ON port_measurements(host_id, port, checked_at DESC);
+            CREATE TABLE IF NOT EXISTS host_alert_states (
+                host_id INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+                last_online INTEGER NOT NULL CHECK (last_online IN (0, 1)),
+                last_open_ports TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE IF NOT EXISTS password_reset_tokens (
+                token_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                expires_at TEXT NOT NULL,
+                used_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS audit_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                action TEXT NOT NULL,
+                details TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS audit_logs_created_idx
+                ON audit_logs(created_at DESC);
             CREATE TABLE IF NOT EXISTS host_links (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 source_host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
@@ -214,6 +260,30 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             );
             """
         )
+        users_sql = database.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='users'"
+        ).fetchone()
+        if users_sql and "CHECK (role IN ('admin', 'client'))" in users_sql["sql"]:
+            database.execute("PRAGMA foreign_keys = OFF")
+            database.executescript(
+                """
+                CREATE TABLE users_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT NOT NULL UNIQUE,
+                    password_hash TEXT NOT NULL,
+                    role TEXT NOT NULL CHECK (
+                        role IN ('admin', 'operator', 'viewer', 'client')
+                    ),
+                    totp_secret TEXT,
+                    totp_enabled INTEGER NOT NULL DEFAULT 0
+                );
+                INSERT INTO users_new (id, username, password_hash, role)
+                SELECT id, username, password_hash, role FROM users;
+                DROP TABLE users;
+                ALTER TABLE users_new RENAME TO users;
+                """
+            )
+            database.execute("PRAGMA foreign_keys = ON")
         host_columns = {
             row["name"] for row in database.execute("PRAGMA table_info(hosts)")
         }
@@ -247,6 +317,18 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             )
         database.commit()
 
+        user_columns = {
+            row["name"] for row in database.execute("PRAGMA table_info(users)")
+        }
+        if "totp_secret" not in user_columns:
+            database.execute("ALTER TABLE users ADD COLUMN totp_secret TEXT")
+        if "totp_enabled" not in user_columns:
+            database.execute(
+                "ALTER TABLE users ADD COLUMN totp_enabled INTEGER "
+                "NOT NULL DEFAULT 0"
+            )
+        database.commit()
+
     def run_monitor_cycle() -> None:
         database = get_db()
         hosts = database.execute(
@@ -262,6 +344,13 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 )
                 record_measurement(
                     host["id"], result["online"], result["ping_ms"], open_ports
+                )
+                record_port_measurements(host["id"], result["ports"])
+                evaluate_alert_state(
+                    host["id"],
+                    host["address"],
+                    result["online"],
+                    result["ports"],
                 )
             except Exception:
                 app.logger.exception(
@@ -300,6 +389,17 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         return wrapped  # type: ignore[return-value]
 
+    def record_audit(
+        user_id: int | None,
+        action: str,
+        details: str,
+    ) -> None:
+        get_db().execute(
+            "INSERT INTO audit_logs (user_id, action, details) VALUES (?, ?, ?)",
+            (user_id, action, details),
+        )
+        get_db().commit()
+
     def parse_latency_ms(value: str | None) -> float | None:
         if value is None:
             return None
@@ -329,6 +429,171 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
               )
             """,
             (host_id, host_id),
+        )
+
+    def record_port_measurements(
+        host_id: int,
+        ports: list[dict[str, Any]],
+    ) -> None:
+        get_db().executemany(
+            "INSERT INTO port_measurements (host_id, port, is_open) "
+            "VALUES (?, ?, ?)",
+            (
+                (host_id, port["number"], int(port["is_open"]))
+                for port in ports
+            ),
+        )
+
+    def send_telegram_alert(message: str) -> bool:
+        token = os.environ.get("NETMON_TELEGRAM_BOT_TOKEN", "").strip()
+        chat_id = os.environ.get("NETMON_TELEGRAM_CHAT_ID", "").strip()
+        if not token or not chat_id:
+            return False
+        url = f"https://api.telegram.org/bot{token}/sendMessage"
+        body = urllib.parse.urlencode(
+            {"chat_id": chat_id, "text": message, "disable_web_page_preview": "1"}
+        ).encode("utf-8")
+        request = urllib.request.Request(
+            url,
+            data=body,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=8) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            if not payload.get("ok"):
+                app.logger.error("Telegram recusou o alerta: %s", payload)
+                return False
+            return True
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
+            app.logger.error("Falha ao enviar alerta pelo Telegram: %s", error)
+            return False
+
+    def send_email_alert(subject: str, message: str) -> bool:
+        host = os.environ.get("NETMON_SMTP_HOST", "").strip()
+        sender = os.environ.get("NETMON_SMTP_FROM", "").strip()
+        recipients = os.environ.get("NETMON_SMTP_TO", "").strip()
+        if not host or not sender or not recipients:
+            return False
+        try:
+            port = int(os.environ.get("NETMON_SMTP_PORT", "587"))
+        except ValueError:
+            app.logger.error("NETMON_SMTP_PORT inválido.")
+            return False
+        email = EmailMessage()
+        email["Subject"] = subject
+        email["From"] = sender
+        email["To"] = recipients
+        email.set_content(message)
+        username = os.environ.get("NETMON_SMTP_USER", "").strip()
+        password = os.environ.get("NETMON_SMTP_PASSWORD", "")
+        use_ssl = os.environ.get("NETMON_SMTP_SSL") == "1"
+        use_tls = os.environ.get("NETMON_SMTP_TLS", "1") == "1"
+        try:
+            smtp_class = smtplib.SMTP_SSL if use_ssl else smtplib.SMTP
+            with smtp_class(host, port, timeout=8) as smtp:
+                if use_tls and not use_ssl:
+                    smtp.starttls()
+                if username:
+                    smtp.login(username, password)
+                smtp.send_message(email)
+            return True
+        except (smtplib.SMTPException, OSError, TimeoutError) as error:
+            app.logger.error("Falha ao enviar alerta por e-mail: %s", error)
+            return False
+
+    def send_alerts(subject: str, message: str) -> None:
+        telegram_configured = bool(
+            os.environ.get("NETMON_TELEGRAM_BOT_TOKEN", "").strip()
+            and os.environ.get("NETMON_TELEGRAM_CHAT_ID", "").strip()
+        )
+        email_configured = bool(
+            os.environ.get("NETMON_SMTP_HOST", "").strip()
+            and os.environ.get("NETMON_SMTP_FROM", "").strip()
+            and os.environ.get("NETMON_SMTP_TO", "").strip()
+        )
+        if telegram_configured:
+            send_telegram_alert(message)
+        if email_configured:
+            send_email_alert(subject, message)
+        if not telegram_configured and not email_configured:
+            app.logger.warning(
+                "Alerta gerado, mas Telegram/e-mail não estão configurados."
+            )
+
+    app.extensions["send_email_alert"] = send_email_alert
+
+    def totp_secret() -> str:
+        return base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
+
+    def verify_totp(secret: str, code: str, window: int = 1) -> bool:
+        if not code.isdigit() or len(code) != 6:
+            return False
+        padding = "=" * (-len(secret) % 8)
+        key = base64.b32decode(secret + padding, casefold=True)
+        timestamp = int(datetime.now(timezone.utc).timestamp())
+        for offset in range(-window, window + 1):
+            counter = (timestamp // 30) + offset
+            digest = hmac.new(
+                key,
+                counter.to_bytes(8, "big"),
+                hashlib.sha1,
+            ).digest()
+            index = digest[-1] & 0x0F
+            value = int.from_bytes(digest[index:index + 4], "big") & 0x7FFFFFFF
+            expected = f"{value % 1_000_000:06d}"
+            if secrets.compare_digest(code, expected):
+                return True
+        return False
+
+    def evaluate_alert_state(
+        host_id: int,
+        address: str,
+        online: bool,
+        ports: list[dict[str, Any]],
+    ) -> None:
+        database = get_db()
+        previous = database.execute(
+            "SELECT last_online, last_open_ports FROM host_alert_states "
+            "WHERE host_id = ?",
+            (host_id,),
+        ).fetchone()
+        current_open_ports = sorted(
+            port["number"] for port in ports if port["is_open"]
+        )
+        current_open_ports_json = json.dumps(current_open_ports)
+        if previous is None:
+            database.execute(
+                "INSERT INTO host_alert_states "
+                "(host_id, last_online, last_open_ports) VALUES (?, ?, ?)",
+                (host_id, int(online), current_open_ports_json),
+            )
+            return
+        previous_online = bool(previous["last_online"])
+        previous_open_ports = set(json.loads(previous["last_open_ports"]))
+        current_open_ports_set = set(current_open_ports)
+        changes = []
+        if previous_online and not online:
+            changes.append("OFFLINE")
+        elif not previous_online and online:
+            changes.append("RECUPERADO")
+        for port in sorted(previous_open_ports - current_open_ports_set):
+            changes.append(f"porta {port} fechou")
+        for port in sorted(current_open_ports_set - previous_open_ports):
+            changes.append(f"porta {port} abriu")
+        if changes:
+            subject = f"Rede Monitor: {address}"
+            message = (
+                f"Equipamento {address}\n"
+                f"Alterações: {', '.join(changes)}\n"
+                f"Estado atual: {'online' if online else 'offline'}"
+            )
+            send_alerts(subject, message)
+        database.execute(
+            "UPDATE host_alert_states SET last_online = ?, last_open_ports = ?, "
+            "updated_at = CURRENT_TIMESTAMP WHERE host_id = ?",
+            (int(online), current_open_ports_json, host_id),
         )
 
     def build_map_view(hosts: list[sqlite3.Row]) -> tuple[
@@ -414,6 +679,28 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         os.environ.get("NETMON_SCHEDULER") == "1"
         and not app.config.get("TESTING")
     )
+    queue_enabled = (
+        os.environ.get("NETMON_QUEUE") == "1"
+        and not app.config.get("TESTING")
+    )
+    redis_url = os.environ.get(
+        "NETMON_REDIS_URL", "redis://127.0.0.1:6379/0"
+    )
+
+    def enqueue_monitor_cycle() -> None:
+        try:
+            queue = Queue(
+                "rede-monitor",
+                connection=Redis.from_url(redis_url),
+            )
+            queue.enqueue(
+                "app.run_monitor_cycle_job",
+                retry=Retry(max=3, interval=[10, 30, 60]),
+            )
+        except (RedisError, OSError, TimeoutError, ValueError) as error:
+            app.logger.error("Falha ao enfileirar ciclo: %s", error)
+
+    app.extensions["monitor_enqueue"] = enqueue_monitor_cycle
     if scheduler_enabled:
         stop_event = threading.Event()
 
@@ -421,7 +708,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             with app.app_context():
                 while True:
                     try:
-                        run_monitor_cycle()
+                        if queue_enabled:
+                            enqueue_monitor_cycle()
+                        else:
+                            run_monitor_cycle()
                     except Exception:
                         app.logger.exception(
                             "Falha geral no ciclo automático de monitoramento."
@@ -452,6 +742,28 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         return wrapped  # type: ignore[return-value]
 
+    def admin_or_operator_required(view: F) -> F:
+        @functools.wraps(view)
+        def wrapped(*args: Any, **kwargs: Any) -> Any:
+            if g.get("user") is None:
+                return redirect(url_for("login"))
+            if g.user["role"] not in {"admin", "operator"}:
+                abort(403)
+            return view(*args, **kwargs)
+
+        return wrapped  # type: ignore[return-value]
+
+    def admin_or_operator_viewer_required(view: F) -> F:
+        @functools.wraps(view)
+        def wrapped(*args: Any, **kwargs: Any) -> Any:
+            if g.get("user") is None:
+                return redirect(url_for("login"))
+            if g.user["role"] not in {"admin", "operator", "viewer"}:
+                abort(403)
+            return view(*args, **kwargs)
+
+        return wrapped  # type: ignore[return-value]
+
     @app.before_request
     def load_logged_in_user() -> None:
         user_id = session.get("user_id")
@@ -465,9 +777,14 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     def index() -> Any:
         if g.get("user") is None:
             return redirect(url_for("login"))
-        if g.user["role"] == "admin":
+        if g.user["role"] in {"admin", "operator", "viewer"}:
             return redirect(url_for("admin"))
         return redirect(url_for("dashboard"))
+
+    @app.get("/healthz")
+    def health_check() -> Any:
+        get_db().execute("SELECT 1").fetchone()
+        return jsonify(status="ok")
 
     @app.route("/login", methods=("GET", "POST"))
     def login() -> Any:
@@ -480,14 +797,172 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             if user is None or not check_password_hash(user["password_hash"], password):
                 flash("Usuário ou senha inválidos.", "error")
             else:
+                if user["totp_enabled"]:
+                    session.clear()
+                    session["two_factor_user_id"] = user["id"]
+                    return redirect(url_for("two_factor"))
+                record_audit(user["id"], "login", "Login realizado")
                 session.clear()
                 session["user_id"] = user["id"]
                 return redirect(url_for("index"))
         return render_template("login.html")
 
+    @app.route("/2fa", methods=("GET", "POST"))
+    def two_factor() -> Any:
+        user_id = session.get("two_factor_user_id")
+        if user_id is None:
+            return redirect(url_for("login"))
+        user = get_db().execute(
+            "SELECT id, totp_secret FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        if user is None or not user["totp_secret"]:
+            session.pop("two_factor_user_id", None)
+            return redirect(url_for("login"))
+        if request.method == "POST":
+            code = request.form.get("code", "").strip()
+            if verify_totp(user["totp_secret"], code):
+                record_audit(user["id"], "login_2fa", "Login 2FA realizado")
+                session.clear()
+                session["user_id"] = user["id"]
+                return redirect(url_for("index"))
+            flash("Código 2FA inválido.", "error")
+        return render_template("two_factor.html")
+
+    @app.route("/2fa/setup", methods=("GET", "POST"))
+    @login_required
+    def setup_two_factor() -> Any:
+        secret = session.get("two_factor_setup_secret")
+        if secret is None:
+            secret = totp_secret()
+            session["two_factor_setup_secret"] = secret
+        if request.method == "POST":
+            code = request.form.get("code", "").strip()
+            if verify_totp(secret, code):
+                get_db().execute(
+                    "UPDATE users SET totp_secret = ?, totp_enabled = 1 "
+                    "WHERE id = ?",
+                    (secret, g.user["id"]),
+                )
+                get_db().commit()
+                record_audit(g.user["id"], "2fa_enabled", "2FA ativado")
+                session.pop("two_factor_setup_secret", None)
+                flash("Autenticação 2FA ativada.", "success")
+                return redirect(url_for("index"))
+            flash("Código 2FA inválido.", "error")
+        import io
+        import qrcode
+        uri = (
+            "otpauth://totp/Rede%20Monitor:"
+            f"{g.user['username']}?secret={secret}&issuer=Rede%20Monitor"
+        )
+        image = io.BytesIO()
+        qrcode.make(uri).save(image, format="PNG")
+        qr_data = base64.b64encode(image.getvalue()).decode("ascii")
+        return render_template(
+            "two_factor_setup.html",
+            secret=secret,
+            qr_data=f"data:image/png;base64,{qr_data}",
+            totp_enabled=bool(g.user["totp_enabled"]),
+        )
+
+    @app.post("/2fa/disable")
+    @login_required
+    def disable_two_factor() -> Any:
+        password = request.form.get("password", "")
+        code = request.form.get("code", "").strip()
+        user = get_db().execute(
+            "SELECT password_hash, totp_secret FROM users WHERE id = ?",
+            (g.user["id"],),
+        ).fetchone()
+        if (
+            user is None
+            or not check_password_hash(user["password_hash"], password)
+            or not verify_totp(user["totp_secret"], code)
+        ):
+            flash("Senha ou código 2FA inválido.", "error")
+        else:
+            get_db().execute(
+                "UPDATE users SET totp_secret = NULL, totp_enabled = 0 "
+                "WHERE id = ?",
+                (g.user["id"],),
+            )
+            get_db().commit()
+            record_audit(g.user["id"], "2fa_disabled", "2FA desativado")
+            flash("Autenticação 2FA desativada.", "success")
+        return redirect(url_for("index"))
+
+    @app.route("/forgot", methods=("GET", "POST"))
+    def forgot_password() -> Any:
+        if request.method == "POST":
+            username = request.form.get("username", "").strip()
+            user = get_db().execute(
+                "SELECT id FROM users WHERE username = ?", (username,)
+            ).fetchone()
+            if user is not None:
+                token = secrets.token_urlsafe(32)
+                token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+                expires_at = (
+                    datetime.now(timezone.utc) + timedelta(minutes=30)
+                ).isoformat()
+                get_db().execute(
+                    "INSERT INTO password_reset_tokens "
+                    "(token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+                    (token_hash, user["id"], expires_at),
+                )
+                get_db().commit()
+                record_audit(user["id"], "password_reset_requested", "Link solicitado")
+                reset_url = url_for(
+                    "reset_password", token=token, _external=True
+                )
+                app.extensions["send_email_alert"](
+                    "Rede Monitor: redefinição de senha",
+                    f"Use este link em até 30 minutos:\n{reset_url}",
+                )
+            flash(
+                "Se o usuário existir, um e-mail de redefinição será enviado.",
+                "success",
+            )
+            return redirect(url_for("login"))
+        return render_template("forgot.html")
+
+    @app.route("/reset/<token>", methods=("GET", "POST"))
+    def reset_password(token: str) -> Any:
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        reset = get_db().execute(
+            "SELECT user_id, expires_at, used_at FROM password_reset_tokens "
+            "WHERE token_hash = ?",
+            (token_hash,),
+        ).fetchone()
+        valid = reset is not None and reset["used_at"] is None
+        if valid:
+            expires_at = datetime.fromisoformat(reset["expires_at"])
+            valid = expires_at > datetime.now(timezone.utc)
+        if not valid:
+            abort(400, description="Link de redefinição inválido ou expirado.")
+        if request.method == "POST":
+            password = request.form.get("password", "")
+            if len(password) < 12:
+                flash("A senha deve ter pelo menos 12 caracteres.", "error")
+            else:
+                get_db().execute(
+                    "UPDATE users SET password_hash = ? WHERE id = ?",
+                    (generate_password_hash(password), reset["user_id"]),
+                )
+                get_db().execute(
+                    "UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP "
+                    "WHERE token_hash = ?",
+                    (token_hash,),
+                )
+                get_db().commit()
+                record_audit(reset["user_id"], "password_reset", "Senha redefinida")
+                flash("Senha redefinida.", "success")
+                return redirect(url_for("login"))
+        return render_template("reset.html")
+
     @app.post("/logout")
     @login_required
     def logout() -> Any:
+        record_audit(g.user["id"], "logout", "Logout realizado")
         session.clear()
         return redirect(url_for("login"))
 
@@ -513,6 +988,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             record_measurement(
                 host["id"], result["online"], result["ping_ms"], open_ports
             )
+            record_port_measurements(host["id"], result["ports"])
             monitored_hosts.append(
                 {
                     "id": host["id"],
@@ -531,7 +1007,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @login_required
     def network_map_page() -> Any:
         database = get_db()
-        if g.user["role"] == "admin":
+        if g.user["role"] in {"admin", "operator", "viewer"}:
             hosts = database.execute(
                 """
                 SELECT hosts.id, hosts.name, hosts.address, hosts.device_type,
@@ -571,7 +1047,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         ).fetchone()
         if host is None:
             abort(404)
-        if g.user["role"] != "admin" and host["user_id"] != g.user["id"]:
+        if g.user["role"] == "client" and host["user_id"] != g.user["id"]:
             abort(403)
         measurement_rows = database.execute(
             """
@@ -583,6 +1059,19 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             """,
             (host_id,),
         ).fetchall()
+        port_rows = database.execute(
+            """
+            SELECT port, is_open, checked_at
+            FROM port_measurements
+            WHERE host_id = ?
+            ORDER BY checked_at DESC, id DESC
+            LIMIT 500
+            """,
+            (host_id,),
+        ).fetchall()
+        port_history = {}
+        for row in port_rows:
+            port_history.setdefault(row["port"], []).append(dict(row))
         measurements = [
             dict(row) for row in reversed(measurement_rows)
         ]
@@ -595,14 +1084,309 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 "device_label": DEVICE_TYPES[host["device_type"]]["label"],
             },
             measurements=measurements,
+            port_history=port_history,
+        )
+
+    @app.get("/audit")
+    @admin_required
+    def audit_page() -> Any:
+        logs = get_db().execute(
+            """
+            SELECT audit_logs.id, audit_logs.action, audit_logs.details,
+                   audit_logs.created_at, users.username
+            FROM audit_logs LEFT JOIN users ON users.id = audit_logs.user_id
+            ORDER BY audit_logs.created_at DESC, audit_logs.id DESC
+            LIMIT 200
+            """
+        ).fetchall()
+        return render_template("audit.html", logs=logs)
+
+    @app.get("/export/<format>")
+    @login_required
+    def export_data(format: str) -> Any:
+        if format not in {"csv", "json", "pdf"}:
+            abort(404)
+        database = get_db()
+        if g.user["role"] in {"admin", "operator", "viewer"}:
+            hosts = database.execute(
+                """
+                SELECT hosts.id, hosts.name, hosts.address, hosts.device_type,
+                       users.username
+                FROM hosts JOIN users ON users.id = hosts.user_id
+                ORDER BY users.username, hosts.name
+                """
+            ).fetchall()
+        else:
+            hosts = database.execute(
+                """
+                SELECT hosts.id, hosts.name, hosts.address, hosts.device_type,
+                       users.username
+                FROM hosts JOIN users ON users.id = hosts.user_id
+                WHERE hosts.user_id = ?
+                ORDER BY hosts.name
+                """,
+                (g.user["id"],),
+            ).fetchall()
+        rows = []
+        for host in hosts:
+            measurements = database.execute(
+                """
+                SELECT online, ping_ms
+                FROM measurements
+                WHERE host_id = ?
+                ORDER BY checked_at DESC, id DESC
+                LIMIT 100
+                """,
+                (host["id"],),
+            ).fetchall()
+            latencies = [
+                row["ping_ms"] for row in measurements if row["ping_ms"] is not None
+            ]
+            online_count = sum(row["online"] for row in measurements)
+            rows.append(
+                {
+                    "name": host["name"],
+                    "address": host["address"],
+                    "device_type": host["device_type"],
+                    "client": host["username"],
+                    "latest_online": (
+                        bool(measurements[0]["online"]) if measurements else None
+                    ),
+                    "uptime": (
+                        round(online_count / len(measurements) * 100, 1)
+                        if measurements
+                        else None
+                    ),
+                    "average_latency": (
+                        round(sum(latencies) / len(latencies), 1)
+                        if latencies
+                        else None
+                    ),
+                    "maximum_latency": max(latencies) if latencies else None,
+                    "measurements": len(measurements),
+                }
+            )
+        if format == "json":
+            response = jsonify(rows)
+            response.headers["Content-Disposition"] = (
+                "attachment; filename=rede-monitor.json"
+            )
+            return response
+        if format == "csv":
+            output = io.StringIO(newline="")
+            writer = csv.DictWriter(output, fieldnames=rows[0].keys() if rows else [
+                "name", "address", "device_type", "client", "latest_online",
+                "uptime", "average_latency", "maximum_latency", "measurements",
+            ])
+            writer.writeheader()
+            writer.writerows(rows)
+            return Response(
+                output.getvalue(),
+                mimetype="text/csv",
+                headers={
+                    "Content-Disposition": "attachment; filename=rede-monitor.csv"
+                },
+            )
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4, landscape
+        from reportlab.lib.styles import getSampleStyleSheet
+        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle
+        output = io.BytesIO()
+        document = SimpleDocTemplate(
+            output,
+            pagesize=landscape(A4),
+            title="Rede Monitor",
+        )
+        headers = [
+            "Equipamento", "Endereço", "Tipo", "Cliente", "Estado",
+            "Uptime", "Média", "Pico", "Consultas",
+        ]
+        table_rows = [headers]
+        for row in rows:
+            table_rows.append([
+                row["name"],
+                row["address"],
+                row["device_type"],
+                row["client"],
+                "ONLINE" if row["latest_online"] else "OFFLINE",
+                f"{row['uptime']}%" if row["uptime"] is not None else "—",
+                f"{row['average_latency']} ms"
+                if row["average_latency"] is not None else "—",
+                f"{row['maximum_latency']} ms"
+                if row["maximum_latency"] is not None else "—",
+                row["measurements"],
+            ])
+        table = Table(table_rows, repeatRows=1)
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1d2b45")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("GRID", (0, 0), (-1, -1), 0.25, colors.grey),
+            ("FONTSIZE", (0, 0), (-1, -1), 7),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ]))
+        document.build([table])
+        return Response(
+            output.getvalue(),
+            mimetype="application/pdf",
+            headers={
+                "Content-Disposition": "attachment; filename=rede-monitor.pdf"
+            },
+        )
+
+    @app.get("/health")
+    @login_required
+    def health_dashboard() -> Any:
+        database = get_db()
+        if g.user["role"] in {"admin", "operator", "viewer"}:
+            hosts = database.execute(
+                """
+                SELECT hosts.id, hosts.name, hosts.address, hosts.device_type,
+                       users.username
+                FROM hosts JOIN users ON users.id = hosts.user_id
+                ORDER BY users.username, hosts.name
+                """
+            ).fetchall()
+        else:
+            hosts = database.execute(
+                """
+                SELECT hosts.id, hosts.name, hosts.address, hosts.device_type,
+                       users.username
+                FROM hosts JOIN users ON users.id = hosts.user_id
+                WHERE hosts.user_id = ?
+                ORDER BY hosts.name
+                """,
+                (g.user["id"],),
+            ).fetchall()
+        host_health = []
+        all_online = 0
+        all_measurements = 0
+        all_latencies = []
+        current_online = 0
+        critical_offline = 0
+        total_downtime = 0.0
+
+        def calculate_downtime(measurements: list[sqlite3.Row]) -> float:
+            offline_since = None
+            downtime = 0.0
+            now = datetime.now(timezone.utc)
+            for row in reversed(measurements):
+                timestamp = datetime.fromisoformat(
+                    row["checked_at"].replace("Z", "+00:00")
+                )
+                if timestamp.tzinfo is None:
+                    timestamp = timestamp.replace(tzinfo=timezone.utc)
+                if not row["online"] and offline_since is None:
+                    offline_since = timestamp
+                elif row["online"] and offline_since is not None:
+                    downtime += (timestamp - offline_since).total_seconds()
+                    offline_since = None
+            if offline_since is not None:
+                downtime += (now - offline_since).total_seconds()
+            return max(0.0, downtime)
+
+        def format_downtime(seconds: float) -> str:
+            if seconds < 60:
+                return f"{int(seconds)} s"
+            if seconds < 3600:
+                return f"{round(seconds / 60, 1)} min"
+            return f"{round(seconds / 3600, 1)} h"
+
+        for host in hosts:
+            measurements = database.execute(
+                """
+                SELECT checked_at, online, ping_ms
+                FROM measurements
+                WHERE host_id = ?
+                ORDER BY checked_at DESC, id DESC
+                LIMIT 100
+                """,
+                (host["id"],),
+            ).fetchall()
+            online_count = sum(row["online"] for row in measurements)
+            measurement_count = len(measurements)
+            latencies = [
+                row["ping_ms"] for row in measurements if row["ping_ms"] is not None
+            ]
+            latest_online = bool(measurements[0]["online"]) if measurements else False
+            if latest_online:
+                current_online += 1
+            if (
+                not latest_online
+                and host["device_type"] in {"router", "server"}
+            ):
+                critical_offline += 1
+            all_online += online_count
+            all_measurements += measurement_count
+            all_latencies.extend(latencies)
+            downtime = calculate_downtime(measurements)
+            total_downtime += downtime
+            host_health.append(
+                {
+                    "id": host["id"],
+                    "name": host["name"],
+                    "address": host["address"],
+                    "username": host["username"],
+                    "device_type": host["device_type"],
+                    "latest_online": latest_online,
+                    "measurement_count": measurement_count,
+                    "uptime": (
+                        round(online_count / measurement_count * 100, 1)
+                        if measurement_count
+                        else None
+                    ),
+                    "average_latency": (
+                        round(sum(latencies) / len(latencies), 1)
+                        if latencies
+                        else None
+                    ),
+                    "maximum_latency": max(latencies) if latencies else None,
+                    "critical": host["device_type"] in {"router", "server"},
+                    "downtime_text": format_downtime(downtime),
+                }
+            )
+        summary = {
+            "total_hosts": len(hosts),
+            "current_online": current_online,
+            "current_offline": len(hosts) - current_online,
+            "uptime": (
+                round(all_online / all_measurements * 100, 1)
+                if all_measurements
+                else None
+            ),
+            "average_latency": (
+                round(sum(all_latencies) / len(all_latencies), 1)
+                if all_latencies
+                else None
+            ),
+            "maximum_latency": max(all_latencies) if all_latencies else None,
+            "critical_offline": critical_offline,
+            "downtime_text": format_downtime(total_downtime),
+        }
+        return render_template(
+            "health.html",
+            summary=summary,
+            host_health=host_health,
         )
 
     @app.get("/admin")
-    @admin_required
+    @admin_or_operator_viewer_required
     def admin() -> Any:
         database = get_db()
         clients = database.execute(
             "SELECT id, username FROM users WHERE role = 'client' ORDER BY username"
+        ).fetchall()
+        staff_users = database.execute(
+            "SELECT id, username, role FROM users "
+            "WHERE role IN ('admin', 'operator', 'viewer') ORDER BY username"
+        ).fetchall()
+        audit_logs = database.execute(
+            """
+            SELECT audit_logs.id, audit_logs.action, audit_logs.details,
+                   audit_logs.created_at, users.username
+            FROM audit_logs LEFT JOIN users ON users.id = audit_logs.user_id
+            ORDER BY audit_logs.created_at DESC, audit_logs.id DESC
+            LIMIT 20
+            """
         ).fetchall()
         hosts = database.execute(
             """
@@ -613,6 +1397,15 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             """
         ).fetchall()
         map_nodes, map_links, map_height, online_count = build_map_view(hosts)
+        telegram_configured = bool(
+            os.environ.get("NETMON_TELEGRAM_BOT_TOKEN", "").strip()
+            and os.environ.get("NETMON_TELEGRAM_CHAT_ID", "").strip()
+        )
+        email_configured = bool(
+            os.environ.get("NETMON_SMTP_HOST", "").strip()
+            and os.environ.get("NETMON_SMTP_FROM", "").strip()
+            and os.environ.get("NETMON_SMTP_TO", "").strip()
+        )
         return render_template(
             "admin.html",
             clients=clients,
@@ -624,11 +1417,16 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             online_count=online_count,
             scheduler_enabled=scheduler_enabled,
             scheduler_interval=monitor_interval,
-            editable=True,
+            queue_enabled=queue_enabled,
+            telegram_configured=telegram_configured,
+            email_configured=email_configured,
+            staff_users=staff_users,
+            audit_logs=audit_logs,
+            editable=g.user["role"] in {"admin", "operator"},
         )
 
     @app.post("/admin/clients")
-    @admin_required
+    @admin_or_operator_required
     def create_client() -> Any:
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
@@ -643,14 +1441,70 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     (username, generate_password_hash(password), "client"),
                 )
                 get_db().commit()
+                record_audit(g.user["id"], "create_client", username)
                 flash("Cliente criado.", "success")
             except sqlite3.IntegrityError:
                 get_db().rollback()
                 flash("Esse usuário já existe.", "error")
         return redirect(url_for("admin"))
 
-    @app.post("/admin/hosts")
+    @app.post("/admin/users")
     @admin_required
+    def create_staff_user() -> Any:
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        role = request.form.get("role", "")
+        if not 3 <= len(username) <= 64:
+            flash("O usuário deve ter entre 3 e 64 caracteres.", "error")
+        elif len(password) < 12:
+            flash("A senha deve ter pelo menos 12 caracteres.", "error")
+        elif role not in {"admin", "operator", "viewer"}:
+            flash("Selecione um papel válido.", "error")
+        else:
+            try:
+                get_db().execute(
+                    "INSERT INTO users (username, password_hash, role) "
+                    "VALUES (?, ?, ?)",
+                    (username, generate_password_hash(password), role),
+                )
+                get_db().commit()
+                record_audit(g.user["id"], "create_staff", f"{username} · {role}")
+                flash("Usuário administrativo criado.", "success")
+            except sqlite3.IntegrityError:
+                get_db().rollback()
+                flash("Usuário já existe.", "error")
+        return redirect(url_for("admin"))
+
+    @app.post("/admin/users/<int:user_id>/role")
+    @admin_required
+    def change_staff_role(user_id: int) -> Any:
+        role = request.form.get("role", "")
+        if role not in {"admin", "operator", "viewer"}:
+            flash("Selecione um papel válido.", "error")
+            return redirect(url_for("admin"))
+        database = get_db()
+        user = database.execute(
+            "SELECT role FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        if user is None:
+            abort(404)
+        if user["role"] == "admin" and role != "admin":
+            admin_count = database.execute(
+                "SELECT COUNT(*) FROM users WHERE role = 'admin'"
+            ).fetchone()[0]
+            if admin_count <= 1:
+                flash("Não é possível remover o último administrador.", "error")
+                return redirect(url_for("admin"))
+        database.execute(
+            "UPDATE users SET role = ? WHERE id = ?", (role, user_id)
+        )
+        database.commit()
+        record_audit(g.user["id"], "change_role", f"{user_id} · {role}")
+        flash("Papel atualizado.", "success")
+        return redirect(url_for("admin"))
+
+    @app.post("/admin/hosts")
+    @admin_or_operator_required
     def create_host() -> Any:
         name = request.form.get("name", "").strip()
         address = request.form.get("address", "").strip()
@@ -681,11 +1535,85 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 (name, address, device_type, client["id"]),
             )
             get_db().commit()
+            record_audit(g.user["id"], "create_host", f"{name} · {address}")
             flash("Equipamento cadastrado.", "success")
         return redirect(url_for("admin"))
 
+    @app.post("/admin/discover")
+    @admin_or_operator_required
+    def discover_hosts() -> Any:
+        cidr = request.form.get("network", "").strip()
+        confirm = request.form.get("confirm") == "1"
+        if not confirm:
+            flash("Confirme que você tem autorização para sondar a sub-rede.", "error")
+            return redirect(url_for("admin"))
+        try:
+            network = ipaddress.ip_network(cidr, strict=False)
+        except ValueError:
+            flash("Informe uma sub-rede CIDR válida.", "error")
+            return redirect(url_for("admin"))
+        if (
+            not cidr
+            or "/" not in cidr
+            or not network.is_private
+            or network.is_loopback
+            or network.is_link_local
+            or network.is_multicast
+            or network.is_unspecified
+            or network.is_reserved
+            or network.num_addresses > 256
+        ):
+            flash("Use uma sub-rede privada com no máximo 256 endereços.", "error")
+            return redirect(url_for("admin"))
+        client_id = request.form.get("client_id", "")
+        client = get_db().execute(
+            "SELECT id FROM users WHERE id = ? AND role = 'client'", (client_id,)
+        ).fetchone()
+        if client is None:
+            flash("Selecione um cliente válido.", "error")
+            return redirect(url_for("admin"))
+        default_type = request.form.get("default_device_type", "")
+        if default_type not in DEVICE_TYPES or default_type == "internet":
+            flash("Selecione um tipo padrão válido.", "error")
+            return redirect(url_for("admin"))
+        database = get_db()
+        existing = {
+            row["address"]
+            for row in database.execute("SELECT address FROM hosts")
+        }
+        discovered = []
+        for address in network.hosts():
+            normalized = str(address)
+            if (
+                normalized in existing
+                or not valid_private_ip(normalized)
+            ):
+                continue
+            online, _ping_ms, _ping_error = ping_host(normalized)
+            if online:
+                discovered.append(
+                    (normalized, normalized, default_type, client["id"])
+                )
+        if discovered:
+            database.executemany(
+                "INSERT INTO hosts (name, address, device_type, user_id) "
+                "VALUES (?, ?, ?, ?)",
+                discovered,
+            )
+            database.commit()
+            record_audit(
+                g.user["id"],
+                "discover",
+                f"{cidr} · {len(discovered)} encontrado(s)",
+            )
+        flash(
+            f"{len(discovered)} equipamento(s) encontrado(s) na faixa autorizada.",
+            "success" if discovered else "error",
+        )
+        return redirect(url_for("admin"))
+
     @app.post("/admin/map/links")
-    @admin_required
+    @admin_or_operator_required
     def create_map_link() -> Any:
         try:
             source_id = int(request.form.get("source_id", ""))
@@ -713,6 +1641,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 (source_id, target_id),
             )
             database.commit()
+            record_audit(g.user["id"], "create_map_link", f"{source_id} → {target_id}")
             flash("Ligação adicionada ao mapa.", "success")
         except sqlite3.IntegrityError:
             database.rollback()
@@ -720,7 +1649,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         return redirect(url_for("admin"))
 
     @app.post("/admin/map/links/<int:link_id>/delete")
-    @admin_required
+    @admin_or_operator_required
     def delete_map_link(link_id: int) -> Any:
         database = get_db()
         cursor = database.execute("DELETE FROM host_links WHERE id = ?", (link_id,))
@@ -728,11 +1657,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             flash("Ligação não encontrada.", "error")
         else:
             database.commit()
+            record_audit(g.user["id"], "delete_map_link", str(link_id))
             flash("Ligação removida do mapa.", "success")
         return redirect(url_for("admin"))
 
     @app.post("/admin/map/position")
-    @admin_required
+    @admin_or_operator_required
     def update_map_position() -> Any:
         try:
             host_id = int(request.form.get("host_id", ""))
@@ -757,6 +1687,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             database.rollback()
             return jsonify(error="Equipamento não encontrado."), 404
         database.commit()
+        record_audit(g.user["id"], "map_position", f"{host_id} · {x},{y}")
         return jsonify(success=True)
 
     return app
@@ -766,3 +1697,9 @@ if __name__ == "__main__":
     os.environ["NETMON_SCHEDULER"] = "1"
     app = create_app()
     app.run(host="127.0.0.1", port=5000, debug=False)
+
+
+def run_monitor_cycle_job() -> None:
+    os.environ["NETMON_SCHEDULER"] = "0"
+    worker_app = create_app()
+    worker_app.extensions["monitor_run_once"]()

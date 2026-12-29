@@ -9,6 +9,10 @@
   </div>
   <a class="button button-secondary" href="{{ url_for('dashboard') }}">Atualizar</a>
   <a class="button button-secondary" href="{{ url_for('network_map_page') }}">Mapa separado</a>
+  <a class="button button-secondary" href="{{ url_for('health_dashboard') }}">Saúde da rede</a>
+  <a class="button button-secondary" href="{{ url_for('export_data', format='csv') }}">CSV</a>
+  <a class="button button-secondary" href="{{ url_for('export_data', format='json') }}">JSON</a>
+  <a class="button button-secondary" href="{{ url_for('export_data', format='pdf') }}">PDF</a>
 </div>
 {% if hosts %}
   <div class="host-grid">

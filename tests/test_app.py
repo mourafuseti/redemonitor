@@ -1,6 +1,10 @@
+import base64
+import hashlib
+import hmac
 import re
 import sqlite3
 import tempfile
+import time
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
@@ -43,6 +47,19 @@ class MonitorAppTests(unittest.TestCase):
             return tuple(row)
         finally:
             database.close()
+
+    def totp_code(self, secret: str) -> str:
+        padding = "=" * (-len(secret) % 8)
+        key = base64.b32decode(secret + padding, casefold=True)
+        counter = int(time.time()) // 30
+        digest = hmac.new(
+            key,
+            counter.to_bytes(8, "big"),
+            hashlib.sha1,
+        ).digest()
+        index = digest[-1] & 0x0F
+        value = int.from_bytes(digest[index:index + 4], "big") & 0x7FFFFFFF
+        return f"{value % 1_000_000:06d}"
 
     def login(self, username: str, password: str) -> None:
         response = self.client.post(
@@ -168,6 +185,77 @@ class MonitorAppTests(unittest.TestCase):
             (1, 7.0, 1),
         )
 
+    def test_alert_state_sends_telegram_and_email_on_transition(self) -> None:
+        self.login("admin", "secure-test-password")
+        self.client.post(
+            "/admin/clients",
+            data={
+                "csrf_token": self.token(),
+                "username": "cliente1",
+                "password": "client-test-password",
+            },
+        )
+        client_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente1",)
+        )[0]
+        self.client.post(
+            "/admin/hosts",
+            data={
+                "csrf_token": self.token(),
+                "name": "Servidor",
+                "address": "192.168.10.2",
+                "device_type": "server",
+                "client_id": str(client_id),
+            },
+        )
+        online = {
+            "online": True,
+            "ping_ms": "7 ms",
+            "ping_error": None,
+            "ports": [
+                {"number": 22, "service": "SSH", "is_open": True},
+                {"number": 80, "service": "HTTP", "is_open": False},
+            ],
+        }
+        offline = {
+            "online": False,
+            "ping_ms": None,
+            "ping_error": None,
+            "ports": [
+                {"number": 22, "service": "SSH", "is_open": False},
+                {"number": 80, "service": "HTTP", "is_open": False},
+            ],
+        }
+        environment = {
+            "NETMON_TELEGRAM_BOT_TOKEN": "test-token",
+            "NETMON_TELEGRAM_CHAT_ID": "test-chat",
+            "NETMON_SMTP_HOST": "smtp.test",
+            "NETMON_SMTP_PORT": "587",
+            "NETMON_SMTP_FROM": "monitor@test.local",
+            "NETMON_SMTP_TO": "admin@test.local",
+            "NETMON_SMTP_TLS": "0",
+        }
+        with patch.dict(monitor.os.environ, environment):
+            with patch.object(
+                monitor,
+                "check_host",
+                side_effect=(online, offline),
+            ):
+                with patch.object(monitor.urllib.request, "urlopen") as telegram:
+                    telegram.return_value.__enter__.return_value.read.return_value = (
+                        b'{"ok":true}'
+                    )
+                    with patch.object(monitor.smtplib, "SMTP") as smtp:
+                        with self.application.app_context():
+                            self.application.extensions["monitor_run_once"]()
+                            self.application.extensions["monitor_run_once"]()
+        telegram.assert_called_once()
+        smtp.assert_called_once_with("smtp.test", 587, timeout=8)
+        smtp.return_value.__enter__.return_value.send_message.assert_called_once()
+        self.assertEqual(
+            self.query("SELECT last_online FROM host_alert_states")[0], 0
+        )
+
     def test_mapa_is_view_only_and_clients_see_only_their_hosts(self) -> None:
         self.login("admin", "secure-test-password")
         for username in ("cliente1", "cliente2"):
@@ -208,6 +296,401 @@ class MonitorAppTests(unittest.TestCase):
         self.assertNotIn("Remover", page)
         self.assertNotIn("map.js", page)
 
+    def test_health_dashboard_uses_authorized_hosts_and_measurements(self) -> None:
+        self.login("admin", "secure-test-password")
+        self.client.post(
+            "/admin/clients",
+            data={
+                "csrf_token": self.token(),
+                "username": "cliente1",
+                "password": "client-test-password",
+            },
+        )
+        client_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente1",)
+        )[0]
+        self.client.post(
+            "/admin/hosts",
+            data={
+                "csrf_token": self.token(),
+                "name": "Servidor",
+                "address": "192.168.10.2",
+                "device_type": "server",
+                "client_id": str(client_id),
+            },
+        )
+        host_id = self.query("SELECT id FROM hosts")[0]
+        database = sqlite3.connect(self.application.config["DATABASE"])
+        database.executemany(
+            "INSERT INTO measurements "
+            "(host_id, online, ping_ms, open_ports) VALUES (?, ?, ?, ?)",
+            (
+                (host_id, 1, 10.0, 1),
+                (host_id, 0, None, 0),
+                (host_id, 1, 20.0, 1),
+            ),
+        )
+        database.commit()
+        database.close()
+        self.login("cliente1", "client-test-password")
+        page = self.client.get("/health").get_data(as_text=True)
+        self.assertIn("Saúde da rede", page)
+        self.assertIn("66.7%", page)
+        self.assertIn("15.0 ms", page)
+        self.assertIn("Servidor", page)
+
+    def test_port_history_records_each_monitored_port(self) -> None:
+        self.login("admin", "secure-test-password")
+        self.client.post(
+            "/admin/clients",
+            data={
+                "csrf_token": self.token(),
+                "username": "cliente1",
+                "password": "client-test-password",
+            },
+        )
+        client_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente1",)
+        )[0]
+        self.client.post(
+            "/admin/hosts",
+            data={
+                "csrf_token": self.token(),
+                "name": "Servidor",
+                "address": "192.168.10.2",
+                "device_type": "server",
+                "client_id": str(client_id),
+            },
+        )
+        result = {
+            "online": True,
+            "ping_ms": "7 ms",
+            "ping_error": None,
+            "ports": [
+                {"number": 22, "service": "SSH", "is_open": True},
+                {"number": 80, "service": "HTTP", "is_open": False},
+            ],
+        }
+        with patch.object(monitor, "check_host", return_value=result):
+            self.login("cliente1", "client-test-password")
+            self.client.get("/dashboard")
+        self.assertEqual(
+            self.query("SELECT COUNT(*) FROM port_measurements")[0], 2
+        )
+        host_id = self.query("SELECT id FROM hosts")[0]
+        history = self.client.get(f"/history/{host_id}").get_data(as_text=True)
+        self.assertIn("Histórico por porta", history)
+        self.assertIn(":22", history)
+        self.assertIn(":80", history)
+
+    def test_safe_discovery_scans_only_confirmed_private_cidr(self) -> None:
+        self.login("admin", "secure-test-password")
+        self.client.post(
+            "/admin/clients",
+            data={
+                "csrf_token": self.token(),
+                "username": "cliente1",
+                "password": "client-test-password",
+            },
+        )
+        client_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente1",)
+        )[0]
+        with patch.object(
+            monitor,
+            "ping_host",
+            side_effect=((True, "2 ms", None), (False, None, None)),
+        ) as ping:
+            response = self.client.post(
+                "/admin/discover",
+                data={
+                    "csrf_token": self.token(),
+                    "network": "192.168.10.0/30",
+                    "client_id": str(client_id),
+                    "default_device_type": "computer",
+                    "confirm": "1",
+                },
+            )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(ping.call_count, 2)
+        self.assertEqual(
+            self.query("SELECT address FROM hosts")[0], "192.168.10.1"
+        )
+
+    def test_two_factor_login_and_setup_qr(self) -> None:
+        secret = "JBSWY3DPEHPK3PXP"
+        database = sqlite3.connect(self.application.config["DATABASE"])
+        database.execute(
+            "UPDATE users SET totp_secret = ?, totp_enabled = 1 "
+            "WHERE username = 'admin'",
+            (secret,),
+        )
+        database.commit()
+        database.close()
+        response = self.client.post(
+            "/login",
+            data={
+                "csrf_token": self.token(),
+                "username": "admin",
+                "password": "secure-test-password",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.location, "/2fa")
+        response = self.client.post(
+            "/2fa",
+            data={
+                "csrf_token": self.token(),
+                "code": self.totp_code(secret),
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.location, "/")
+        database = sqlite3.connect(self.application.config["DATABASE"])
+        database.execute(
+            "UPDATE users SET totp_enabled = 0 WHERE username = 'admin'"
+        )
+        database.commit()
+        database.close()
+        setup = self.client.get("/2fa/setup")
+        self.assertEqual(setup.status_code, 200)
+        self.assertIn("data:image/png;base64,", setup.get_data(as_text=True))
+
+    def test_password_reset_uses_one_time_token(self) -> None:
+        environment = {
+            "NETMON_SMTP_HOST": "smtp.test",
+            "NETMON_SMTP_PORT": "587",
+            "NETMON_SMTP_FROM": "monitor@test.local",
+            "NETMON_SMTP_TO": "admin@test.local",
+            "NETMON_SMTP_TLS": "0",
+        }
+        with patch.dict(monitor.os.environ, environment):
+            with patch.object(
+                monitor.secrets,
+                "token_urlsafe",
+                return_value="test-reset-token",
+            ):
+                with patch.object(monitor.smtplib, "SMTP") as smtp:
+                    response = self.client.post(
+                        "/forgot",
+                        data={
+                            "csrf_token": self.token(),
+                            "username": "admin",
+                        },
+                    )
+        self.assertEqual(response.status_code, 302)
+        smtp.assert_called_once_with("smtp.test", 587, timeout=8)
+        smtp.return_value.__enter__.return_value.send_message.assert_called_once()
+        response = self.client.get("/reset/test-reset-token")
+        self.assertEqual(response.status_code, 200)
+        response = self.client.post(
+            "/reset/test-reset-token",
+            data={
+                "csrf_token": self.token(),
+                "password": "new-secure-password",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            self.query(
+                "SELECT used_at IS NOT NULL FROM password_reset_tokens"
+            )[0],
+            1,
+        )
+        self.assertEqual(
+            self.client.get("/reset/test-reset-token").status_code,
+            400,
+        )
+
+    def test_operator_edits_but_viewer_is_read_only(self) -> None:
+        self.login("admin", "secure-test-password")
+        self.client.post(
+            "/admin/users",
+            data={
+                "csrf_token": self.token(),
+                "username": "operador",
+                "password": "operator-password",
+                "role": "operator",
+            },
+        )
+        self.client.post(
+            "/admin/users",
+            data={
+                "csrf_token": self.token(),
+                "username": "visualizador",
+                "password": "viewer-password",
+                "role": "viewer",
+            },
+        )
+        self.login("operador", "operator-password")
+        page = self.client.get("/admin").get_data(as_text=True)
+        self.assertIn("Novo cliente", page)
+        self.assertNotIn("Usuários administrativos", page)
+        self.login("visualizador", "viewer-password")
+        page = self.client.get("/admin").get_data(as_text=True)
+        self.assertNotIn("Novo cliente", page)
+        self.assertIn("Mapa da rede", page)
+
+    def test_login_is_recorded_in_audit_log(self) -> None:
+        self.login("admin", "secure-test-password")
+        self.assertEqual(
+            self.query(
+                "SELECT action FROM audit_logs ORDER BY id DESC"
+            )[0],
+            "login",
+        )
+
+    def test_last_admin_cannot_be_demoted(self) -> None:
+        self.login("admin", "secure-test-password")
+        admin_id = self.query(
+            "SELECT id FROM users WHERE username = 'admin'"
+        )[0]
+        response = self.client.post(
+            f"/admin/users/{admin_id}/role",
+            data={
+                "csrf_token": self.token(),
+                "role": "viewer",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            self.query("SELECT role FROM users WHERE id = ?", (admin_id,))[0],
+            "admin",
+        )
+
+    def test_viewer_cannot_create_host(self) -> None:
+        self.login("admin", "secure-test-password")
+        self.client.post(
+            "/admin/users",
+            data={
+                "csrf_token": self.token(),
+                "username": "visualizador",
+                "password": "viewer-password",
+                "role": "viewer",
+            },
+        )
+        self.login("visualizador", "viewer-password")
+        response = self.client.post(
+            "/admin/hosts",
+            data={
+                "csrf_token": self.token(),
+                "name": "Servidor",
+                "address": "192.168.10.2",
+                "device_type": "server",
+                "client_id": "1",
+            },
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_client_cannot_read_other_clients_history(self) -> None:
+        self.login("admin", "secure-test-password")
+        for username in ("cliente1", "cliente2"):
+            self.client.post(
+                "/admin/clients",
+                data={
+                    "csrf_token": self.token(),
+                    "username": username,
+                    "password": "client-test-password",
+                },
+            )
+        client1_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente1",)
+        )[0]
+        client2_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente2",)
+        )[0]
+        for name, address, client_id in (
+            ("Servidor 1", "192.168.10.2", client1_id),
+            ("Servidor 2", "192.168.10.3", client2_id),
+        ):
+            self.client.post(
+                "/admin/hosts",
+                data={
+                    "csrf_token": self.token(),
+                    "name": name,
+                    "address": address,
+                    "device_type": "server",
+                    "client_id": str(client_id),
+                },
+            )
+        host2_id = self.query(
+            "SELECT id FROM hosts WHERE address = ?", ("192.168.10.3",)
+        )[0]
+        self.login("cliente1", "client-test-password")
+        self.assertEqual(
+            self.client.get(f"/history/{host2_id}").status_code,
+            403,
+        )
+
+    def test_invalid_2fa_code_is_rejected(self) -> None:
+        secret = "JBSWY3DPEHPK3PXP"
+        database = sqlite3.connect(self.application.config["DATABASE"])
+        database.execute(
+            "UPDATE users SET totp_secret = ?, totp_enabled = 1 "
+            "WHERE username = 'admin'",
+            (secret,),
+        )
+        database.commit()
+        database.close()
+        self.client.post(
+            "/login",
+            data={
+                "csrf_token": self.token(),
+                "username": "admin",
+                "password": "secure-test-password",
+            },
+        )
+        response = self.client.post(
+            "/2fa",
+            data={
+                "csrf_token": self.token(),
+                "code": "000000",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Código 2FA inválido.", response.get_data(as_text=True))
+
+    def test_exports_csv_json_and_pdf(self) -> None:
+        self.login("admin", "secure-test-password")
+        self.client.post(
+            "/admin/clients",
+            data={
+                "csrf_token": self.token(),
+                "username": "cliente1",
+                "password": "client-test-password",
+            },
+        )
+        client_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente1",)
+        )[0]
+        self.client.post(
+            "/admin/hosts",
+            data={
+                "csrf_token": self.token(),
+                "name": "Servidor",
+                "address": "192.168.10.2",
+                "device_type": "server",
+                "client_id": str(client_id),
+            },
+        )
+        csv_response = self.client.get("/export/csv")
+        json_response = self.client.get("/export/json")
+        pdf_response = self.client.get("/export/pdf")
+        self.assertEqual(csv_response.status_code, 200)
+        self.assertIn("Servidor", csv_response.get_data(as_text=True))
+        self.assertEqual(json_response.status_code, 200)
+        self.assertIn("Servidor", json_response.get_data(as_text=True))
+        self.assertEqual(pdf_response.status_code, 200)
+        self.assertEqual(pdf_response.data[:4], b"%PDF")
+
+    def test_queue_enqueue_extension_exists(self) -> None:
+        self.assertIn("monitor_enqueue", self.application.extensions)
+
+    def test_health_check_returns_ok(self) -> None:
+        response = self.client.get("/healthz")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), {"status": "ok"})
+
     def test_admin_map_shows_equipment_type_and_ping(self) -> None:
         self.login("admin", "secure-test-password")
         self.client.post(
@@ -246,6 +729,8 @@ class MonitorAppTests(unittest.TestCase):
         self.assertIn("Servidor", page)
         self.assertIn("5 ms", page)
         self.assertIn("dashboard-menu", page)
+        self.assertIn("Telegram:", page)
+        self.assertIn("E-mail:", page)
         self.assertIn('aria-label="Diminuir zoom"', page)
         self.assertIn('aria-label="Aumentar zoom"', page)
         self.assertIn("zoom.js", page)

@@ -12,6 +12,7 @@
     {% if g.user %}
       <div class="topbar-user">
         <span>{{ g.user.username }}</span>
+        <a class="button button-quiet" href="{{ url_for('setup_two_factor') }}">2FA</a>
         <form method="post" action="{{ url_for('logout') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button class="button button-quiet" type="submit">Sair</button>

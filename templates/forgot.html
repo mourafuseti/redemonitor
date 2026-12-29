@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Esqueci minha senha · Rede Monitor{% endblock %}
+{% block content %}
+<section class="login-wrap"><form class="panel login-panel" method="post">
+  <h1>Redefinir senha</h1>
+  <p class="muted">Informe seu usuário. Se existir, enviaremos um link por e-mail.</p>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label for="username">Usuário</label>
+  <input id="username" name="username" required>
+  <button class="button button-primary button-wide" type="submit">Enviar link</button>
+</form></section>
+{% endblock %}

@@ -28,7 +28,31 @@
     render();
   }
 
+  function setZoom(value) {
+    zoom = Math.min(maximum, Math.max(minimum, Math.round(value * 10) / 10));
+    render();
+  }
+
+  function fitToBounds(bounds) {
+    const viewport = document.querySelector(".map-viewport");
+    if (!viewport) return;
+    const baseWidth = canvas.getBoundingClientRect().width / zoom;
+    const boundWidth = (bounds.maxX - bounds.minX + 240) / 1000 * baseWidth;
+    const boundHeight = (bounds.maxY - bounds.minY + 180) / mapHeight * canvas.getBoundingClientRect().height / zoom;
+    const desired = Math.min(
+      maximum,
+      (viewport.clientWidth - 40) / Math.max(1, boundWidth),
+      (viewport.clientHeight - 40) / Math.max(1, boundHeight),
+    );
+    setZoom(desired);
+  }
+
   zoomOut.addEventListener("click", () => changeZoom(-step));
   zoomIn.addEventListener("click", () => changeZoom(step));
+  window.redeMapZoom = {
+    set: setZoom,
+    get: () => zoom,
+    fit: fitToBounds,
+  };
   render();
 }());

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Auditoria · Rede Monitor{% endblock %}
+{% block content %}
+<div class="heading-row">
+  <div><div class="eyebrow">AUDITORIA</div><h1>Eventos administrativos</h1><p class="muted">Últimos 200 eventos registrados.</p></div>
+  <a class="button button-secondary" href="{{ url_for('admin') }}">Voltar</a>
+</div>
+<section class="panel">
+  {% if logs %}
+    <div class="table-wrap"><table><thead><tr><th>Data</th><th>Usuário</th><th>Ação</th><th>Detalhes</th></tr></thead><tbody>
+      {% for log in logs %}
+        <tr><td class="mono">{{ log.created_at }}</td><td>{{ log.username or 'Sistema' }}</td><td>{{ log.action }}</td><td>{{ log.details }}</td></tr>
+      {% endfor %}
+    </tbody></table></div>
+  {% else %}
+    <p class="muted">Nenhum evento registrado.</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Configurar 2FA · Rede Monitor{% endblock %}
+{% block content %}
+<section class="panel two-factor-panel">
+{% if totp_enabled %}
+  <h1>Desativar autenticação 2FA</h1>
+  <p class="muted">Informe sua senha e o código atual do autenticador.</p>
+  <form method="post" action="{{ url_for('disable_two_factor') }}" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="password">Senha atual</label>
+    <input id="password" name="password" type="password" required>
+    <label for="code">Código 2FA</label>
+    <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" required>
+    <button class="button button-primary" type="submit">Desativar 2FA</button>
+  </form>
+{% else %}
+  <h1>Configurar autenticação 2FA</h1>
+  <p class="muted">Escaneie o QR code em um aplicativo autenticador e confirme o código atual.</p>
+  <img class="two-factor-qr" src="{{ qr_data }}" alt="QR code para configurar 2FA">
+  <p class="muted">Se não puder escanear, use esta chave: <span class="mono">{{ secret }}</span></p>
+  <form method="post" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="code">Código atual</label>
+    <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" required>
+    <button class="button button-primary" type="submit">Ativar 2FA</button>
+  </form>
+{% endif %}
+</section>
+{% endblock %}

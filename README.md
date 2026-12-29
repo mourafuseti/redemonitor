@@ -14,11 +14,24 @@ Repositório: <https://github.com/mourafuseti/redemonitor>
 - Cada consulta do painel ou mapa registra um ponto de histórico no SQLite.
 - Página de histórico por equipamento mostra gráficos locais de latência e estado online/offline.
 - Monitoramento automático em segundo plano repete consultas em intervalo configurável.
+- Alertas Telegram/e-mail por mudança de estado, com baseline inicial e anti-spam por transição.
+- Dashboard de saúde com online/offline atual, uptime, média/pico de latência e críticos offline.
+- Histórico por porta com último estado e percentual de disponibilidade.
+- Tempo de indisponibilidade calculado a partir das transições registradas.
+- Descoberta segura por sub-rede autorizada, com confirmação e limite de 256 endereços.
+- 2FA TOTP com QR, confirmação no login e reset de senha por e-mail.
+- Papéis admin, operator, viewer e client; múltiplos administradores com proteção do último admin.
+- Auditoria SQLite para login, logout, cadastros, mapa, papéis, 2FA e reset.
+- Exportação CSV/JSON/PDF de equipamentos, estado, uptime e latência.
+- Testes de segurança para CSRF, papéis, último admin, 2FA, reset e autorização.
+- Fila RQ/Redis opcional com retry e múltiplos workers.
+- Execução Waitress para Windows, health check e backup SQLite.
 - Área administrativa mostra o mapa visual da rede.
 - Página `/mapa` mostra somente a topologia em visualização separada.
 - Cliente vê no `/mapa` somente os próprios equipamentos; administrador vê todos.
 - `/mapa` possui botões `−` e `+` para ajustar o zoom, útil com muitos equipamentos.
 - O mapa administrativo também possui botões `−` e `+`; o zoom é visual e não altera posições salvas.
+- O mapa possui busca, filtro por cliente, ajustar à seleção, fullscreen, mini-mapa e agrupamento visual por cliente no `/mapa`.
 - O administrador pode arrastar nós, salvar posições e criar/remover ligações manuais.
 - A cor de uma ligação representa o estado ping dos dois equipamentos conectados; ela não testa a conexão direta entre eles.
 - O tipo roteador usa uma ilustração SVG local.
@@ -35,6 +48,7 @@ O monitoramento manual ocorre durante a consulta do painel e do mapa administrat
 - `/admin`: área administrativa com cadastro, mapa editável, equipamentos e status do scheduler.
 - `/mapa`: mapa separado somente para visualização.
 - `/history/<host_id>`: histórico e gráficos de um equipamento autorizado.
+- `/health`: dashboard de saúde da rede autorizado.
 
 No painel do cliente, o link “Mapa separado” abre `/mapa`. Na área administrativa, o link “Mapa separado” também abre `/mapa`. A tabela de equipamentos possui links “Histórico” e os cartões do painel possuem “Ver histórico e gráficos”.
 
@@ -94,10 +108,48 @@ O banco SQLite padrão fica em `instance/netmon.sqlite`. A chave secreta acima �
 - `NETMON_ADMIN_PASSWORD`: senha inicial do administrador, com pelo menos 12 caracteres.
 - `NETMON_MONITOR_INTERVAL_SECONDS`: intervalo do scheduler automático; mínimo 5 segundos, padrão 60.
 - `NETMON_SCHEDULER=1`: ativa o scheduler em uma fábrica WSGI. No `py app.py`, ele é ativado automaticamente.
+- `NETMON_QUEUE=1`: envia ciclos do scheduler para a fila RQ.
+- `NETMON_REDIS_URL`: URL Redis, padrão `redis://127.0.0.1:6379/0`.
+- `NETMON_PROD_HOST`: host Waitress, padrão `127.0.0.1`.
+- `NETMON_PROD_PORT`: porta Waitress, padrão `5000`.
+- `NETMON_TELEGRAM_BOT_TOKEN`: token do bot Telegram.
+- `NETMON_TELEGRAM_CHAT_ID`: chat ou grupo que recebe alertas Telegram.
+- `NETMON_SMTP_HOST`: servidor SMTP.
+- `NETMON_SMTP_PORT`: porta SMTP, padrão 587.
+- `NETMON_SMTP_FROM`: remetente SMTP.
+- `NETMON_SMTP_TO`: destinatário ou lista separada por vírgulas.
+- `NETMON_SMTP_USER` / `NETMON_SMTP_PASSWORD`: autenticação SMTP opcional.
+- `NETMON_SMTP_TLS=1`: ativa STARTTLS, padrão 1.
+- `NETMON_SMTP_SSL=1`: usa SMTP SSL.
 
 Para produção, use HTTPS, configure uma chave secreta persistente e execute a fábrica `app:create_app()` com um servidor WSGI apropriado. Não exponha o servidor de desenvolvimento do Flask à internet.
 
+No Windows, execute Waitress:
+
+```powershell
+$env:NETMON_SCHEDULER = "1"
+py run_prod.py
+```
+
+O endpoint `/healthz` responde `{"status":"ok"}` e pode ser usado por monitoramento/health check. Para HTTPS, coloque Waitress atrás de IIS/Caddy/Nginx com certificado TLS. Use `NETMON_COOKIE_SECURE=1` quando o navegador acessar por HTTPS.
+
+Backup SQLite:
+
+```powershell
+py backup.py
+```
+
+Os backups ficam em `backups/`. Configure uma tarefa agendada do Windows para executar o backup regularmente.
+
 Em produção WSGI com vários processos, ative `NETMON_SCHEDULER=1` em exatamente um processo para evitar consultas duplicadas. O scheduler usa uma thread dentro desse processo; reinicie o processo para parar o scheduler.
+
+Para fila distribuída, execute Redis, defina `NETMON_QUEUE=1` e `NETMON_REDIS_URL`, e inicie workers RQ:
+
+```powershell
+rq worker -u redis://127.0.0.1:6379/0 rede-monitor
+```
+
+Inicie múltiplos workers para execução paralela. O job usa retry máximo de 3 vezes.
 
 Faça verificações somente em equipamentos e redes para os quais você tem autorização.
 

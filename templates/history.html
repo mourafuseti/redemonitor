@@ -27,6 +27,29 @@
       <div class="history-chart"><svg id="status-chart" role="img" aria-label="Gráfico de estado"></svg></div>
     </section>
   </div>
+  {% if port_history %}
+    <section class="panel port-history-panel">
+      <h2>Histórico por porta</h2>
+      <p class="muted">Disponibilidade baseada nas últimas consultas registradas.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Porta</th><th>Último estado</th><th>Aberta</th><th>Fechada</th><th>Disponibilidade</th></tr></thead>
+          <tbody>
+            {% for port, rows in port_history.items() %}
+              {% set open_count = rows|selectattr('is_open')|list|length %}
+              <tr>
+                <td class="mono">:{{ port }}</td>
+                <td class="{{ 'health-up' if rows[0].is_open else 'health-down' }}">{{ 'ABERTA' if rows[0].is_open else 'FECHADA' }}</td>
+                <td>{{ open_count }}</td>
+                <td>{{ rows|length - open_count }}</td>
+                <td>{{ (open_count / rows|length * 100)|round(1) }}%</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {% endif %}
   <script id="history-data" type="application/json">{{ measurements|tojson }}</script>
   <script src="{{ url_for('static', filename='history.js') }}"></script>
 {% else %}

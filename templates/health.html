@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Saúde da rede · Rede Monitor{% endblock %}
+{% block content %}
+<div class="heading-row">
+  <div>
+    <div class="eyebrow">DASHBOARD DE SAÚDE</div>
+    <h1>Saúde da rede</h1>
+    <p class="muted">Resumo baseado nas últimas 100 consultas registradas por equipamento.</p>
+  </div>
+  <a class="button button-secondary" href="{{ url_for('dashboard') if g.user.role == 'client' else url_for('admin') }}">Voltar</a>
+</div>
+<section class="health-summary" aria-label="Resumo de saúde">
+  <div><span>Equipamentos</span><strong>{{ summary.total_hosts }}</strong></div>
+  <div><span>Online agora</span><strong class="health-up">{{ summary.current_online }}</strong></div>
+  <div><span>Offline agora</span><strong class="health-down">{{ summary.current_offline }}</strong></div>
+  <div><span>Uptime registrado</span><strong>{{ '—' if summary.uptime is none else summary.uptime }}{{ '%' if summary.uptime is not none }}</strong></div>
+  <div><span>Latência média</span><strong>{{ '—' if summary.average_latency is none else summary.average_latency }}{{ ' ms' if summary.average_latency is not none }}</strong></div>
+  <div><span>Pico de latência</span><strong>{{ '—' if summary.maximum_latency is none else summary.maximum_latency }}{{ ' ms' if summary.maximum_latency is not none }}</strong></div>
+  <div><span>Críticos offline</span><strong class="health-down">{{ summary.critical_offline }}</strong></div>
+  <div><span>Tempo indisponível</span><strong>{{ summary.downtime_text }}</strong></div>
+</section>
+{% if host_health %}
+  <section class="panel health-table-panel">
+    <h2>Estado por equipamento</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Equipamento</th><th>Cliente</th><th>Estado</th><th>Uptime</th><th>Média</th><th>Pico</th><th>Indisponível</th><th>Consultas</th></tr></thead>
+        <tbody>
+          {% for host in host_health %}
+            <tr>
+              <td><a class="history-link" href="{{ url_for('host_history', host_id=host.id) }}">{{ host.name }}</a><span class="muted mono"> · {{ host.address }}</span></td>
+              <td>{{ host.username }}</td>
+              <td><span class="{{ 'health-up' if host.latest_online else 'health-down' }}">{{ 'ONLINE' if host.latest_online else 'OFFLINE' }}</span>{% if host.critical %} · crítico{% endif %}</td>
+              <td>{{ '—' if host.uptime is none else host.uptime }}{{ '%' if host.uptime is not none }}</td>
+              <td>{{ '—' if host.average_latency is none else host.average_latency }}{{ ' ms' if host.average_latency is not none }}</td>
+              <td>{{ '—' if host.maximum_latency is none else host.maximum_latency }}{{ ' ms' if host.maximum_latency is not none }}</td>
+              <td>{{ host.downtime_text }}</td>
+              <td>{{ host.measurement_count }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% else %}
+  <section class="panel empty-state">
+    <h2>Nenhum equipamento disponível</h2>
+    <p class="muted">Cadastre equipamentos ou peça ao administrador para associá-los à sua conta.</p>
+  </section>
+{% endif %}
+{% endblock %}

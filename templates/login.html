@@ -12,6 +12,7 @@
     <label for="password">Senha</label>
     <input id="password" name="password" type="password" autocomplete="current-password" required>
     <button class="button button-primary button-wide" type="submit">Entrar</button>
+    <a class="history-link" href="{{ url_for('forgot_password') }}">Esqueci minha senha</a>
   </form>
 </section>
 {% endblock %}
