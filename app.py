@@ -1683,6 +1683,72 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             flash("Equipamento cadastrado.", "success")
         return redirect(url_for("admin"))
 
+    @app.post("/admin/hosts/<int:host_id>/edit")
+    @admin_or_operator_required
+    def edit_host(host_id: int) -> Any:
+        name = request.form.get("name", "").strip()
+        address = request.form.get("address", "").strip()
+        device_type = request.form.get("device_type", "")
+        client_id = request.form.get("client_id", "")
+        database = get_db()
+        host = database.execute(
+            "SELECT id FROM hosts WHERE id = ?", (host_id,)
+        ).fetchone()
+        client = database.execute(
+            "SELECT id FROM users WHERE id = ? AND role = 'client'", (client_id,)
+        ).fetchone()
+        if host is None:
+            abort(404)
+        if not 1 <= len(name) <= 80:
+            flash("O nome do equipamento deve ter entre 1 e 80 caracteres.", "error")
+        elif device_type == "internet" and address not in PUBLIC_INTERNET_TARGETS:
+            flash("Para monitorar a Internet, use 8.8.8.8 ou 1.1.1.1.", "error")
+        elif address in PUBLIC_INTERNET_TARGETS and device_type != "internet":
+            flash("Selecione o tipo Internet para esse destino público.", "error")
+        elif not valid_private_ip(address) and address not in PUBLIC_INTERNET_TARGETS:
+            flash("Informe um endereço IPv4 ou IPv6 privado autorizado.", "error")
+        elif device_type not in DEVICE_TYPES:
+            flash("Selecione um tipo de equipamento válido.", "error")
+        elif client is None:
+            flash("Selecione um cliente válido.", "error")
+        else:
+            try:
+                database.execute(
+                    "UPDATE hosts SET name = ?, address = ?, device_type = ?, "
+                    "user_id = ? WHERE id = ?",
+                    (name, address, device_type, client["id"], host_id),
+                )
+                database.commit()
+                record_audit(
+                    g.user["id"],
+                    "edit_host",
+                    f"{host_id} · {name} · {address}",
+                )
+                flash("Equipamento atualizado.", "success")
+            except sqlite3.IntegrityError:
+                database.rollback()
+                flash("Não foi possível atualizar o equipamento.", "error")
+        return redirect(url_for("admin"))
+
+    @app.post("/admin/hosts/<int:host_id>/delete")
+    @admin_or_operator_required
+    def delete_host(host_id: int) -> Any:
+        database = get_db()
+        host = database.execute(
+            "SELECT name, address FROM hosts WHERE id = ?", (host_id,)
+        ).fetchone()
+        if host is None:
+            abort(404)
+        database.execute("DELETE FROM hosts WHERE id = ?", (host_id,))
+        database.commit()
+        record_audit(
+            g.user["id"],
+            "delete_host",
+            f"{host['name']} · {host['address']}",
+        )
+        flash("Equipamento excluído.", "success")
+        return redirect(url_for("admin"))
+
     @app.post("/admin/discover")
     @admin_or_operator_required
     def discover_hosts() -> Any:

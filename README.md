@@ -22,6 +22,7 @@ Repositório: <https://github.com/mourafuseti/redemonitor>
 - 2FA TOTP com QR, confirmação no login e reset de senha por e-mail.
 - Papéis admin, operator, viewer e client; múltiplos administradores com proteção do último admin.
 - `/admin#staff-users` permite editar/excluir usuários administrativos e clientes; exclusão de cliente remove equipamentos associados.
+- `## Equipamentos cadastrados` permite editar/excluir equipamentos, alterar tipo/cliente e remover histórico associado.
 - Auditoria SQLite para login, logout, cadastros, mapa, papéis, 2FA e reset.
 - Exportação CSV/JSON/PDF de equipamentos, estado, uptime e latência.
 - Testes de segurança para CSRF, papéis, último admin, 2FA, reset e autorização.
@@ -43,11 +44,26 @@ Repositório: <https://github.com/mourafuseti/redemonitor>
 
 O monitoramento manual ocorre durante a consulta do painel e do mapa administrativo. Quando `py app.py` inicia, o scheduler automático começa imediatamente e repete a consulta em intervalos. Cada equipamento é consultado sequencialmente. O histórico guarda até 100 consultas por equipamento. Para redes maiores, o próximo passo é usar uma fila de tarefas distribuída.
 
+## Administração de usuários e equipamentos
+
+- `/admin#staff-users`: criar, editar e excluir usuários administrativos.
+- Administrador pode criar admin, operador ou visualizador.
+- Operador pode editar/excluir clientes e equipamentos.
+- Visualizador acessa o mapa e consultas, mas não altera dados.
+- Clientes possuem usuário/senha editáveis e podem ser excluídos.
+- Excluir cliente remove também todos os equipamentos associados.
+- `## Equipamentos cadastrados`: editar nome, endereço IP, tipo e cliente.
+- Excluir equipamento remove histórico ping, histórico por porta, estado de alertas e ligações do mapa.
+- Excluir usuário administrativo pede confirmação; o último admin e o usuário conectado são protegidos.
+- Todas as alterações administrativas são registradas na auditoria.
+
 ## Páginas e navegação
 
 - `/login`: entrada do sistema.
 - `/dashboard`: painel do cliente com equipamentos associados, ping e portas.
 - `/admin`: área administrativa com cadastro, mapa editável, equipamentos e status do scheduler.
+- `/admin#staff-users`: usuários administrativos e clientes.
+- `/admin#inventory`: equipamentos cadastrados com editar/excluir.
 - `/mapa`: mapa separado somente para visualização.
 - `/history/<host_id>`: histórico e gráficos de um equipamento autorizado.
 - `/health`: dashboard de saúde da rede autorizado.

@@ -233,7 +233,7 @@
   {% if hosts %}
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Equipamento</th><th>Endereço</th><th>Cliente</th></tr></thead>
+        <thead><tr><th>Equipamento</th><th>Endereço</th><th>Cliente</th><th>Editar</th><th>Excluir</th></tr></thead>
         <tbody>
           {% for host in hosts %}
             <tr>
@@ -248,6 +248,34 @@
               </td>
               <td class="mono">{{ host.address }}</td>
               <td>{{ host.username }}</td>
+              {% if g.user.role in ['admin', 'operator'] %}
+                <td>
+                  <form method="post" action="{{ url_for('edit_host', host_id=host.id) }}" class="host-edit-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input name="name" value="{{ host.name }}" maxlength="80" aria-label="Nome" required>
+                    <input name="address" value="{{ host.address }}" aria-label="Endereço IP" required>
+                    <select name="device_type" aria-label="Tipo">
+                      {% for value, device in device_types.items() %}
+                        <option value="{{ value }}" {% if host.device_type == value %}selected{% endif %}>{{ device.label }}</option>
+                      {% endfor %}
+                    </select>
+                    <select name="client_id" aria-label="Cliente">
+                      {% for client in clients %}
+                        <option value="{{ client.id }}" {% if client.username == host.username %}selected{% endif %}>{{ client.username }}</option>
+                      {% endfor %}
+                    </select>
+                    <button class="button button-quiet" type="submit">Editar</button>
+                  </form>
+                </td>
+                <td>
+                  <form method="post" action="{{ url_for('delete_host', host_id=host.id) }}" onsubmit="return confirm('Excluir este equipamento e seu histórico?');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button class="button button-danger" type="submit">Excluir</button>
+                  </form>
+                </td>
+              {% else %}
+                <td colspan="2" class="muted">Somente leitura</td>
+              {% endif %}
             </tr>
           {% endfor %}
         </tbody>

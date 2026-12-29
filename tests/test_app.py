@@ -608,6 +608,58 @@ class MonitorAppTests(unittest.TestCase):
             0,
         )
 
+    def test_admin_can_edit_and_delete_host(self) -> None:
+        self.login("admin", "secure-test-password")
+        self.client.post(
+            "/admin/clients",
+            data={
+                "csrf_token": self.token(),
+                "username": "cliente1",
+                "password": "client-test-password",
+            },
+        )
+        client_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente1",)
+        )[0]
+        self.client.post(
+            "/admin/hosts",
+            data={
+                "csrf_token": self.token(),
+                "name": "Servidor",
+                "address": "192.168.10.2",
+                "device_type": "server",
+                "client_id": str(client_id),
+            },
+        )
+        host_id = self.query("SELECT id FROM hosts")[0]
+        response = self.client.post(
+            f"/admin/hosts/{host_id}/edit",
+            data={
+                "csrf_token": self.token(),
+                "name": "Servidor editado",
+                "address": "192.168.10.3",
+                "device_type": "computer",
+                "client_id": str(client_id),
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            self.query(
+                "SELECT name, address, device_type FROM hosts WHERE id = ?",
+                (host_id,),
+            ),
+            ("Servidor editado", "192.168.10.3", "computer"),
+        )
+        response = self.client.post(
+            f"/admin/hosts/{host_id}/delete",
+            data={"csrf_token": self.token()},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            self.query("SELECT COUNT(*) FROM hosts WHERE id = ?", (host_id,))[0],
+            0,
+        )
+
     def test_viewer_cannot_create_host(self) -> None:
         self.login("admin", "secure-test-password")
         self.client.post(

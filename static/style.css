@@ -57,6 +57,9 @@ h3 { margin: 24px 0 10px; font-size: .86rem; color: var(--muted); font-weight: 5
 .staff-table form { display: flex; gap: 8px; align-items: center; }
 .staff-table select { width: auto; min-width: 130px; }
 .staff-table input { width: auto; min-width: 130px; }
+.host-edit-form { display: grid; grid-template-columns: repeat(2, minmax(130px, 1fr)); gap: 7px; min-width: 290px; }
+.host-edit-form input, .host-edit-form select { width: 100%; min-width: 0; padding: 8px; font-size: .78rem; }
+.host-edit-form .button { grid-column: 1 / -1; justify-self: start; }
 .user-edit-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .button-danger { background: #42232d; color: #ffb1bd; }
 .button-danger:disabled { opacity: .45; cursor: not-allowed; }
