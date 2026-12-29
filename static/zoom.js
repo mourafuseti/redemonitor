@@ -8,6 +8,7 @@
 
   const mapHeight = Number(stage.dataset.height);
   const viewport = document.querySelector(".map-viewport");
+  const compactNodes = true;
   const minimum = 0.7;
   const maximum = 2;
   const step = 0.1;
@@ -25,7 +26,9 @@
     stage.style.width = `${Math.round(viewportWidth * Math.max(1, zoom))}px`;
     stage.style.height = `${Math.round(mapHeight * Math.max(1, zoom))}px`;
     canvas.querySelectorAll(".map-node").forEach((node) => {
-      node.style.transform = "translate(-50%, -50%)";
+      node.style.transform = compactNodes
+        ? "translate(-50%, -50%) scale(.7)"
+        : "translate(-50%, -50%)";
       node.style.transformOrigin = "center center";
     });
     zoomValue.textContent = `${Math.round(zoom * 100)}%`;
