@@ -28,6 +28,35 @@ Repositório: <https://github.com/mourafuseti/redemonitor>
 
 O monitoramento manual ocorre durante a consulta do painel e do mapa administrativo. Quando `py app.py` inicia, o scheduler automático começa imediatamente e repete a consulta em intervalos. Cada equipamento é consultado sequencialmente. O histórico guarda até 100 consultas por equipamento. Para redes maiores, o próximo passo é usar uma fila de tarefas distribuída.
 
+## Páginas e navegação
+
+- `/login`: entrada do sistema.
+- `/dashboard`: painel do cliente com equipamentos associados, ping e portas.
+- `/admin`: área administrativa com cadastro, mapa editável, equipamentos e status do scheduler.
+- `/mapa`: mapa separado somente para visualização.
+- `/history/<host_id>`: histórico e gráficos de um equipamento autorizado.
+
+No painel do cliente, o link “Mapa separado” abre `/mapa`. Na área administrativa, o link “Mapa separado” também abre `/mapa`. A tabela de equipamentos possui links “Histórico” e os cartões do painel possuem “Ver histórico e gráficos”.
+
+## Uso do mapa
+
+- `/admin`: mapa editável. O administrador pode arrastar nós, salvar posições, adicionar/remover ligações e usar zoom.
+- `/mapa`: mapa somente para visualização. Clientes veem apenas seus equipamentos; administradores veem todos.
+- `−` e `+`: ajustam o zoom entre 70% e 200%, em passos de 10%.
+- O zoom é visual e não altera as coordenadas salvas dos equipamentos.
+- A área administrativa mantém `map.js` para edição; `/mapa` carrega somente `zoom.js`.
+
+## Monitoramento automático
+
+- `py app.py` ativa o scheduler automaticamente.
+- O primeiro ciclo começa imediatamente ao iniciar o servidor.
+- Depois, repete no intervalo definido por `NETMON_MONITOR_INTERVAL_SECONDS`.
+- O intervalo padrão é 60 segundos; o mínimo permitido é 5 segundos.
+- Cada ciclo consulta os equipamentos sequencialmente.
+- Ping, estado online/offline e portas abertas são registrados no histórico.
+- Erros individuais de um equipamento são registrados no log e não interrompem os demais.
+- O histórico mantém as 100 consultas mais recentes por equipamento.
+
 ## Requisitos
 
 - Windows com PowerShell.
