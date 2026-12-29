@@ -102,6 +102,43 @@
     });
   }
 
+  let panning = false;
+  let panStartX = 0;
+  let panStartY = 0;
+  let scrollStartX = 0;
+  let scrollStartY = 0;
+
+  viewport.addEventListener("pointerdown", (event) => {
+    if (event.target.closest(".map-node")) return;
+    panning = true;
+    panStartX = event.clientX;
+    panStartY = event.clientY;
+    scrollStartX = viewport.scrollLeft;
+    scrollStartY = viewport.scrollTop;
+    viewport.classList.add("is-panning");
+    viewport.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+
+  viewport.addEventListener("pointermove", (event) => {
+    if (!panning) return;
+    viewport.scrollLeft = scrollStartX - (event.clientX - panStartX);
+    viewport.scrollTop = scrollStartY - (event.clientY - panStartY);
+    updateMiniMap();
+  });
+
+  viewport.addEventListener("pointerup", (event) => {
+    if (!panning) return;
+    panning = false;
+    viewport.classList.remove("is-panning");
+    viewport.releasePointerCapture(event.pointerId);
+  });
+
+  viewport.addEventListener("pointercancel", () => {
+    panning = false;
+    viewport.classList.remove("is-panning");
+  });
+
   search.addEventListener("input", () => {
     applyFilters();
     updateMiniMap();

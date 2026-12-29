@@ -21,6 +21,7 @@ Repositório: <https://github.com/mourafuseti/redemonitor>
 - Descoberta segura por sub-rede autorizada, com confirmação e limite de 256 endereços.
 - 2FA TOTP com QR, confirmação no login e reset de senha por e-mail.
 - Papéis admin, operator, viewer e client; múltiplos administradores com proteção do último admin.
+- `/admin#staff-users` permite editar/excluir usuários administrativos e clientes; exclusão de cliente remove equipamentos associados.
 - Auditoria SQLite para login, logout, cadastros, mapa, papéis, 2FA e reset.
 - Exportação CSV/JSON/PDF de equipamentos, estado, uptime e latência.
 - Testes de segurança para CSRF, papéis, último admin, 2FA, reset e autorização.
@@ -32,6 +33,7 @@ Repositório: <https://github.com/mourafuseti/redemonitor>
 - `/mapa` possui botões `−` e `+` para ajustar o zoom, útil com muitos equipamentos.
 - O mapa administrativo também possui botões `−` e `+`; o zoom é visual e não altera posições salvas.
 - O mapa possui busca, filtro por cliente, ajustar à seleção, fullscreen, mini-mapa e agrupamento visual por cliente no `/mapa`.
+- O zoom usa canvas físico rolável: a grade permanece fixa, barras horizontais/verticais ficam disponíveis e o fundo vazio pode ser arrastado para panear.
 - O administrador pode arrastar nós, salvar posições e criar/remover ligações manuais.
 - A cor de uma ligação representa o estado ping dos dois equipamentos conectados; ela não testa a conexão direta entre eles.
 - O tipo roteador usa uma ilustração SVG local.

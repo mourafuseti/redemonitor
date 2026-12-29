@@ -7,17 +7,25 @@
   if (!stage || !canvas || !zoomOut || !zoomIn || !zoomValue) return;
 
   const mapHeight = Number(stage.dataset.height);
+  const baseCanvasWidth = 1000;
   const minimum = 0.7;
   const maximum = 2;
   const step = 0.1;
   let zoom = 1;
 
   function render() {
-    canvas.style.transform = `scale(${zoom})`;
-    canvas.style.transformOrigin = zoom < 1 ? "center center" : "top left";
-    canvas.style.width = zoom > 1 ? `${100 / zoom}%` : "100%";
-    stage.style.width = zoom > 1 ? `${zoom * 100}%` : "100%";
-    stage.style.height = zoom > 1 ? `${mapHeight * zoom}px` : `${mapHeight}px`;
+    const width = Math.round(baseCanvasWidth * zoom);
+    const height = Math.round(mapHeight * zoom);
+    canvas.style.transform = "none";
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
+    canvas.style.backgroundSize = "25px 25px";
+    stage.style.width = `${width}px`;
+    stage.style.height = `${height}px`;
+    canvas.querySelectorAll(".map-node").forEach((node) => {
+      node.style.transform = `translate(-50%, -50%) scale(${zoom})`;
+      node.style.transformOrigin = "center center";
+    });
     zoomValue.textContent = `${Math.round(zoom * 100)}%`;
     zoomOut.disabled = zoom <= minimum;
     zoomIn.disabled = zoom >= maximum;
@@ -39,12 +47,23 @@
     const baseWidth = canvas.getBoundingClientRect().width / zoom;
     const boundWidth = (bounds.maxX - bounds.minX + 240) / 1000 * baseWidth;
     const boundHeight = (bounds.maxY - bounds.minY + 180) / mapHeight * canvas.getBoundingClientRect().height / zoom;
-    const desired = Math.min(
+    const desired = Math.max(
+      minimum,
+      Math.min(
       maximum,
       (viewport.clientWidth - 40) / Math.max(1, boundWidth),
       (viewport.clientHeight - 40) / Math.max(1, boundHeight),
+      ),
     );
     setZoom(desired);
+    viewport.scrollLeft = Math.max(
+      0,
+      ((bounds.minX + bounds.maxX) / 2) * desired - viewport.clientWidth / 2,
+    );
+    viewport.scrollTop = Math.max(
+      0,
+      ((bounds.minY + bounds.maxY) / 2) * desired - viewport.clientHeight / 2,
+    );
   }
 
   zoomOut.addEventListener("click", () => changeZoom(-step));

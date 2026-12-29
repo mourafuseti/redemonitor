@@ -56,6 +56,11 @@ h3 { margin: 24px 0 10px; font-size: .86rem; color: var(--muted); font-weight: 5
 .staff-panel { margin-top: 18px; }
 .staff-table form { display: flex; gap: 8px; align-items: center; }
 .staff-table select { width: auto; min-width: 130px; }
+.staff-table input { width: auto; min-width: 130px; }
+.user-edit-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.button-danger { background: #42232d; color: #ffb1bd; }
+.button-danger:disabled { opacity: .45; cursor: not-allowed; }
+.client-users-panel { margin-top: 18px; }
 .audit-panel { margin-top: 18px; }
 .two-factor-panel { width: min(100%, 560px); margin: 0 auto; }
 .two-factor-qr { display: block; width: 220px; height: 220px; margin: 20px auto; }
@@ -135,18 +140,28 @@ input:focus, select:focus { border-color: var(--blue); box-shadow: 0 0 0 3px #70
 .legend-line { display: inline-block; width: 22px; border-top: 3px solid; }
 .legend-link-up { border-color: #2ecc71; }
 .legend-link-down { border-color: #ef5261; }
-.map-viewport { overflow: auto; border: 1px solid #344765; border-radius: 10px; background: #0c1322; }
+.map-viewport {
+  height: min(70vh, 720px);
+  min-height: 520px;
+  overflow: auto;
+  border: 1px solid #344765;
+  border-radius: 10px;
+  background: #0c1322;
+  cursor: grab;
+  touch-action: none;
+}
+.map-viewport.is-panning { cursor: grabbing; }
 .map-zoom-controls { display: flex; align-items: center; gap: 8px; }
 .map-zoom-controls .button { width: 38px; height: 38px; padding: 0; font-size: 1.2rem; }
 .map-zoom-controls .button:disabled { cursor: not-allowed; opacity: .45; }
 .map-zoom-controls .mono { min-width: 48px; text-align: center; color: var(--muted); }
-.map-zoom-stage { position: relative; width: 100%; }
+.map-zoom-stage { position: relative; width: 1000px; }
 .map-view-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .map-view-controls input, .map-view-controls select { width: auto; min-width: 150px; }
 .map-mini { position: relative; width: 180px; height: 110px; margin-top: 10px; border: 1px solid #344765; border-radius: 8px; background: #0c1322; overflow: hidden; }
 .map-mini svg { width: 100%; height: 100%; }
 .map-mini-viewport { position: absolute; border: 1px solid var(--accent); background: #6ee7b710; pointer-events: none; }
-.map-viewport:fullscreen { height: 100vh; background: #0c1322; }
+.map-viewport:fullscreen { height: 100vh; min-height: 100vh; background: #0c1322; }
 .map-view-only .network-map-canvas { min-width: 0; }
 .map-view-only .map-node { cursor: default; touch-action: auto; }
 .network-map-canvas {

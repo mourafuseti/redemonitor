@@ -111,6 +111,7 @@
 {% if g.user.role == 'admin' %}
 <section class="panel staff-panel" id="staff-users">
   <h2>Usuários administrativos</h2>
+  <p class="muted">Administra contas internas: administrador, operador e visualizador.</p>
   <form method="post" action="{{ url_for('create_staff_user') }}" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label for="staff-username">Usuário</label>
@@ -127,26 +128,69 @@
   </form>
   {% if staff_users %}
     <div class="table-wrap staff-table">
-      <table><thead><tr><th>Usuário</th><th>Papel</th><th>Alterar</th></tr></thead><tbody>
+      <table><thead><tr><th>Usuário</th><th>Papel</th><th>2FA</th><th>Editar</th><th>Excluir</th></tr></thead><tbody>
         {% for staff in staff_users %}
           <tr>
             <td>{{ staff.username }}</td>
             <td>{{ staff.role }}</td>
+            <td>{{ 'Ativo' if staff.totp_enabled else 'Inativo' }}</td>
             <td>
-              <form method="post" action="{{ url_for('change_staff_role', user_id=staff.id) }}">
+              <form method="post" action="{{ url_for('edit_staff_user', user_id=staff.id) }}" class="user-edit-form">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input name="username" value="{{ staff.username }}" minlength="3" maxlength="64" aria-label="Usuário" required>
                 <select name="role" aria-label="Papel de {{ staff.username }}">
                   <option value="admin" {% if staff.role == 'admin' %}selected{% endif %}>Administrador</option>
                   <option value="operator" {% if staff.role == 'operator' %}selected{% endif %}>Operador</option>
                   <option value="viewer" {% if staff.role == 'viewer' %}selected{% endif %}>Visualizador</option>
                 </select>
-                <button class="button button-quiet" type="submit">Salvar</button>
+                <input name="password" type="password" minlength="12" placeholder="Nova senha (opcional)" aria-label="Nova senha">
+                <button class="button button-quiet" type="submit">Editar</button>
+              </form>
+            </td>
+            <td>
+              <form method="post" action="{{ url_for('delete_staff_user', user_id=staff.id) }}" onsubmit="return confirm('Excluir este usuário administrativo?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="button button-danger" type="submit" {% if staff.id == g.user.id %}disabled{% endif %}>Excluir</button>
               </form>
             </td>
           </tr>
         {% endfor %}
       </tbody></table>
     </div>
+  {% endif %}
+</section>
+{% endif %}
+{% if g.user.role in ['admin', 'operator'] %}
+<section class="panel client-users-panel" id="client-users">
+  <h2>Clientes cadastrados</h2>
+  <p class="muted">Editar usuário/senha ou excluir cliente e equipamentos associados.</p>
+  {% if clients_with_hosts %}
+    <div class="table-wrap staff-table">
+      <table><thead><tr><th>Cliente</th><th>Equipamentos</th><th>Editar</th><th>Excluir</th></tr></thead><tbody>
+        {% for client in clients_with_hosts %}
+          <tr>
+            <td>{{ client.username }}</td>
+            <td>{{ client.host_count }}</td>
+            <td>
+              <form method="post" action="{{ url_for('edit_client', user_id=client.id) }}" class="user-edit-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input name="username" value="{{ client.username }}" minlength="3" maxlength="64" aria-label="Usuário" required>
+                <input name="password" type="password" minlength="12" placeholder="Nova senha (opcional)" aria-label="Nova senha">
+                <button class="button button-quiet" type="submit">Editar</button>
+              </form>
+            </td>
+            <td>
+              <form method="post" action="{{ url_for('delete_client', user_id=client.id) }}" onsubmit="return confirm('Excluir este cliente e todos os equipamentos associados?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="button button-danger" type="submit">Excluir</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody></table>
+    </div>
+  {% else %}
+    <p class="muted">Nenhum cliente cadastrado.</p>
   {% endif %}
 </section>
 {% endif %}

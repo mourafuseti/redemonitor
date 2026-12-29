@@ -1376,8 +1376,18 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             "SELECT id, username FROM users WHERE role = 'client' ORDER BY username"
         ).fetchall()
         staff_users = database.execute(
-            "SELECT id, username, role FROM users "
+            "SELECT id, username, role, totp_enabled FROM users "
             "WHERE role IN ('admin', 'operator', 'viewer') ORDER BY username"
+        ).fetchall()
+        clients_with_hosts = database.execute(
+            """
+            SELECT users.id, users.username,
+                   COUNT(hosts.id) AS host_count
+            FROM users LEFT JOIN hosts ON hosts.user_id = users.id
+            WHERE users.role = 'client'
+            GROUP BY users.id, users.username
+            ORDER BY users.username
+            """
         ).fetchall()
         audit_logs = database.execute(
             """
@@ -1421,6 +1431,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             telegram_configured=telegram_configured,
             email_configured=email_configured,
             staff_users=staff_users,
+            clients_with_hosts=clients_with_hosts,
             audit_logs=audit_logs,
             editable=g.user["role"] in {"admin", "operator"},
         )
@@ -1501,6 +1512,139 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         database.commit()
         record_audit(g.user["id"], "change_role", f"{user_id} · {role}")
         flash("Papel atualizado.", "success")
+        return redirect(url_for("admin"))
+
+    @app.post("/admin/users/<int:user_id>/edit")
+    @admin_required
+    def edit_staff_user(user_id: int) -> Any:
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        role = request.form.get("role", "")
+        if not 3 <= len(username) <= 64:
+            flash("O usuário deve ter entre 3 e 64 caracteres.", "error")
+            return redirect(url_for("admin"))
+        if role not in {"admin", "operator", "viewer"}:
+            flash("Selecione um papel válido.", "error")
+            return redirect(url_for("admin"))
+        database = get_db()
+        user = database.execute(
+            "SELECT role FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        if user is None:
+            abort(404)
+        if user["role"] == "admin" and role != "admin":
+            admin_count = database.execute(
+                "SELECT COUNT(*) FROM users WHERE role = 'admin'"
+            ).fetchone()[0]
+            if admin_count <= 1:
+                flash("Não é possível remover o último administrador.", "error")
+                return redirect(url_for("admin"))
+        try:
+            if password:
+                if len(password) < 12:
+                    flash("A nova senha deve ter pelo menos 12 caracteres.", "error")
+                    return redirect(url_for("admin"))
+                database.execute(
+                    "UPDATE users SET username = ?, password_hash = ?, role = ? "
+                    "WHERE id = ?",
+                    (username, generate_password_hash(password), role, user_id),
+                )
+            else:
+                database.execute(
+                    "UPDATE users SET username = ?, role = ? WHERE id = ?",
+                    (username, role, user_id),
+                )
+            database.commit()
+            record_audit(
+                g.user["id"], "edit_staff", f"{user_id} · {username} · {role}"
+            )
+            flash("Usuário administrativo atualizado.", "success")
+        except sqlite3.IntegrityError:
+            database.rollback()
+            flash("Esse usuário já existe.", "error")
+        return redirect(url_for("admin"))
+
+    @app.post("/admin/users/<int:user_id>/delete")
+    @admin_required
+    def delete_staff_user(user_id: int) -> Any:
+        database = get_db()
+        user = database.execute(
+            "SELECT username, role FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        if user is None:
+            abort(404)
+        if user["role"] == "admin":
+            admin_count = database.execute(
+                "SELECT COUNT(*) FROM users WHERE role = 'admin'"
+            ).fetchone()[0]
+            if admin_count <= 1:
+                flash("Não é possível excluir o último administrador.", "error")
+                return redirect(url_for("admin"))
+        if user_id == g.user["id"]:
+            flash("Não é possível excluir o usuário conectado.", "error")
+            return redirect(url_for("admin"))
+        database.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        database.commit()
+        record_audit(g.user["id"], "delete_staff", user["username"])
+        flash("Usuário administrativo excluído.", "success")
+        return redirect(url_for("admin"))
+
+    @app.post("/admin/clients/<int:user_id>/edit")
+    @admin_or_operator_required
+    def edit_client(user_id: int) -> Any:
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        if not 3 <= len(username) <= 64:
+            flash("O usuário deve ter entre 3 e 64 caracteres.", "error")
+            return redirect(url_for("admin"))
+        database = get_db()
+        user = database.execute(
+            "SELECT role FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        if user is None or user["role"] != "client":
+            abort(404)
+        try:
+            if password:
+                if len(password) < 12:
+                    flash("A nova senha deve ter pelo menos 12 caracteres.", "error")
+                    return redirect(url_for("admin"))
+                database.execute(
+                    "UPDATE users SET username = ?, password_hash = ? WHERE id = ?",
+                    (username, generate_password_hash(password), user_id),
+                )
+            else:
+                database.execute(
+                    "UPDATE users SET username = ? WHERE id = ?",
+                    (username, user_id),
+                )
+            database.commit()
+            record_audit(g.user["id"], "edit_client", f"{user_id} · {username}")
+            flash("Cliente atualizado.", "success")
+        except sqlite3.IntegrityError:
+            database.rollback()
+            flash("Esse usuário já existe.", "error")
+        return redirect(url_for("admin"))
+
+    @app.post("/admin/clients/<int:user_id>/delete")
+    @admin_or_operator_required
+    def delete_client(user_id: int) -> Any:
+        database = get_db()
+        user = database.execute(
+            "SELECT username, role FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        if user is None or user["role"] != "client":
+            abort(404)
+        host_count = database.execute(
+            "SELECT COUNT(*) FROM hosts WHERE user_id = ?", (user_id,)
+        ).fetchone()[0]
+        database.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        database.commit()
+        record_audit(
+            g.user["id"],
+            "delete_client",
+            f"{user['username']} · {host_count} equipamento(s)",
+        )
+        flash("Cliente e equipamentos associados excluídos.", "success")
         return redirect(url_for("admin"))
 
     @app.post("/admin/hosts")
