@@ -14,6 +14,7 @@ import smtplib
 import socket
 import sqlite3
 import subprocess
+import sys
 import threading
 import urllib.error
 import urllib.parse
@@ -785,6 +786,48 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     def health_check() -> Any:
         get_db().execute("SELECT 1").fetchone()
         return jsonify(status="ok")
+
+    @app.get("/screenshots")
+    @admin_required
+    def screenshots_page() -> Any:
+        directory = Path(app.static_folder) / "screenshots"
+        directory.mkdir(parents=True, exist_ok=True)
+        images = sorted(
+            (
+                {
+                    "name": path.stem,
+                    "filename": path.name,
+                    "url": url_for("static", filename=f"screenshots/{path.name}"),
+                }
+                for path in directory.glob("*.png")
+            ),
+            key=lambda item: item["name"],
+        )
+        return render_template("screenshots.html", images=images)
+
+    @app.post("/screenshots/capture")
+    @admin_required
+    def capture_screenshots() -> Any:
+        script = Path(app.root_path) / "capture_screenshots.py"
+        try:
+            result = subprocess.run(
+                [sys.executable, str(script)],
+                cwd=app.root_path,
+                capture_output=True,
+                text=True,
+                timeout=180,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            app.logger.error("Falha ao iniciar captura: %s", error)
+            flash("Não foi possível iniciar a captura.", "error")
+            return redirect(url_for("screenshots_page"))
+        if result.returncode != 0:
+            app.logger.error("Falha na captura: %s", result.stderr)
+            flash("A captura falhou. Confira o log.", "error")
+        else:
+            flash("Capturas salvas em static/screenshots.", "success")
+        return redirect(url_for("screenshots_page"))
 
     @app.route("/login", methods=("GET", "POST"))
     def login() -> Any:

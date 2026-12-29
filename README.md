@@ -30,6 +30,8 @@ Repositório: <https://github.com/mourafuseti/redemonitor>
 - Execução Waitress para Windows, health check e backup SQLite.
 - Área administrativa mostra o mapa visual da rede.
 - Página `/mapa` mostra somente a topologia em visualização separada.
+- Página `/screenshots` mostra galeria PNG e captura todas as páginas selecionadas.
+- As 10 imagens PNG atuais estão versionadas em `static/screenshots/` para quem visualizar o GitHub.
 - Cliente vê no `/mapa` somente os próprios equipamentos; administrador vê todos.
 - `/mapa` possui botões `−` e `+` para ajustar o zoom, útil com muitos equipamentos.
 - O mapa administrativo também possui botões `−` e `+`; o zoom é visual e não altera posições salvas.

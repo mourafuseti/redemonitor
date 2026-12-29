@@ -20,6 +20,7 @@
     <a href="{{ url_for('export_data', format='csv') }}"><span aria-hidden="true">⇩</span>Exportar CSV</a>
     <a href="{{ url_for('export_data', format='json') }}"><span aria-hidden="true">⇩</span>Exportar JSON</a>
     <a href="{{ url_for('export_data', format='pdf') }}"><span aria-hidden="true">⇩</span>Exportar PDF</a>
+    <a href="{{ url_for('screenshots_page') }}"><span aria-hidden="true">▣</span>Capturas</a>
     <a href="#admin-forms"><span aria-hidden="true">＋</span>Cadastrar</a>
     {% if g.user.role == 'admin' %}
       <a href="#staff-users"><span aria-hidden="true">👤</span>Usuários</a>

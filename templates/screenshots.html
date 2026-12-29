@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Capturas · Rede Monitor{% endblock %}
+{% block content %}
+<div class="heading-row">
+  <div>
+    <div class="eyebrow">CAPTURAS DE PÁGINAS</div>
+    <h1>Galeria de screenshots</h1>
+    <p class="muted">Imagens PNG salvas localmente em static/screenshots.</p>
+  </div>
+  <form method="post" action="{{ url_for('capture_screenshots') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="button button-primary" type="submit">Capturar todas</button>
+  </form>
+</div>
+{% if images %}
+  <div class="screenshot-grid">
+    {% for image in images %}
+      <section class="panel screenshot-card">
+        <h2>{{ image.name }}</h2>
+        <a href="{{ image.url }}" target="_blank" rel="noopener">
+          <img src="{{ image.url }}" alt="Captura da página {{ image.name }}">
+        </a>
+        <a class="history-link" href="{{ image.url }}" download="{{ image.filename }}">Baixar PNG</a>
+      </section>
+    {% endfor %}
+  </div>
+{% else %}
+  <section class="panel empty-state">
+    <h2>Nenhuma captura ainda</h2>
+    <p class="muted">Clique em “Capturar todas” para gerar os PNGs.</p>
+  </section>
+{% endif %}
+{% endblock %}

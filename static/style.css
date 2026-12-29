@@ -65,6 +65,8 @@ h3 { margin: 24px 0 10px; font-size: .86rem; color: var(--muted); font-weight: 5
 .button-danger:disabled { opacity: .45; cursor: not-allowed; }
 .client-users-panel { margin-top: 18px; }
 .audit-panel { margin-top: 18px; }
+.screenshot-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
+.screenshot-card img { display: block; width: 100%; margin-top: 14px; border: 1px solid #344765; border-radius: 8px; background: #0c1322; }
 .two-factor-panel { width: min(100%, 560px); margin: 0 auto; }
 .two-factor-qr { display: block; width: 220px; height: 220px; margin: 20px auto; }
 .admin-layout { display: grid; grid-template-columns: 190px minmax(0, 1fr); align-items: start; gap: 20px; }
