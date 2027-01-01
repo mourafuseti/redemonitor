@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Sensores · Rede Monitor{% endblock %}
+{% block content %}
+<div class="heading-row">
+  <div><div class="eyebrow">SENSORES AVANÇADOS</div><h1>SNMP / RouterOS / Thresholds</h1><p class="muted">Sensores numéricos com warning, critical e dependências pai/filho.</p></div>
+</div>
+<div class="admin-grid">
+  <section class="panel">
+    <h2>Novo sensor</h2>
+    <form method="post" action="{{ url_for('create_sensor') }}" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Equipamento</label><select name="host_id" required>{% for host in hosts %}<option value="{{ host.id }}">{{ host.name }} · {{ host.address }}</option>{% endfor %}</select>
+      <label>Protocolo</label><select name="protocol" required><option value="snmp_v2c">SNMP v2c</option><option value="routeros_api">RouterOS API</option><option value="routeros_ssh">RouterOS SSH</option></select>
+      <label>Métrica</label><input name="metric" placeholder="cpu / ram / bandwidth / custom" required>
+      <label>OID ou comando</label><input name="oid_or_command" placeholder="1.3.6.1... ou /system/resource/print" required>
+      <label>Warning >=</label><input name="warning_value" inputmode="decimal" placeholder="80">
+      <label>Critical >=</label><input name="critical_value" inputmode="decimal" placeholder="90">
+      <button class="button button-primary" type="submit">Criar sensor</button>
+    </form>
+  </section>
+  <section class="panel">
+    <h2>Dependência pai/filho</h2>
+    <form method="post" action="{{ url_for('create_dependency') }}" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Pai</label><select name="parent_host_id" required>{% for host in hosts %}<option value="{{ host.id }}">{{ host.name }}</option>{% endfor %}</select>
+      <label>Filho</label><select name="child_host_id" required>{% for host in hosts %}<option value="{{ host.id }}">{{ host.name }}</option>{% endfor %}</select>
+      <button class="button button-primary" type="submit">Criar dependência</button>
+    </form>
+  </section>
+</div>
+<section class="panel inventory">
+  <h2>Sensores cadastrados</h2>
+  {% if sensors %}
+    <div class="table-wrap"><table><thead><tr><th>Equipamento</th><th>Protocolo</th><th>Métrica</th><th>Valor</th><th>Status</th><th>Thresholds</th><th>Excluir</th></tr></thead><tbody>
+      {% for sensor in sensors %}
+        <tr><td>{{ sensor.name }}<span class="muted mono"> · {{ sensor.address }}</span></td><td>{{ sensor.protocol }}</td><td>{{ sensor.metric }}</td><td>{{ sensor.value if sensor.value is not none else '—' }}</td><td>{{ sensor.status }}</td><td>{{ sensor.warning_value or '—' }} / {{ sensor.critical_value or '—' }}</td><td><form method="post" action="{{ url_for('delete_sensor', sensor_id=sensor.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button button-danger" type="submit">Excluir</button></form></td></tr>
+      {% endfor %}
+    </tbody></table></div>
+  {% else %}<p class="muted">Nenhum sensor cadastrado.</p>{% endif %}
+</section>
+{% if dependencies %}
+  <section class="panel inventory"><h2>Dependências</h2><div class="table-wrap"><table><thead><tr><th>Pai</th><th>Filho</th></tr></thead><tbody>{% for dependency in dependencies %}<tr><td>{{ dependency.parent_name }}</td><td>{{ dependency.child_name }}</td></tr>{% endfor %}</tbody></table></div></section>
+{% endif %}
+{% endblock %}

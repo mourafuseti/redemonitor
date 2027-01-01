@@ -20,6 +20,7 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+import requests
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from pathlib import Path
@@ -42,6 +43,17 @@ from flask import (
 from redis import Redis
 from redis.exceptions import RedisError
 from rq import Queue, Retry
+import paramiko
+import routeros_api
+from pysnmp.hlapi.v3arch import (
+    CommunityData,
+    ContextData,
+    ObjectIdentity,
+    ObjectType,
+    SnmpEngine,
+    UdpTransportTarget,
+    get_cmd,
+)
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
@@ -268,6 +280,24 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 value TEXT NOT NULL,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
+            CREATE TABLE IF NOT EXISTS sensors (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+                protocol TEXT NOT NULL CHECK (protocol IN ('snmp_v2c', 'routeros_api', 'routeros_ssh')),
+                metric TEXT NOT NULL,
+                oid_or_command TEXT NOT NULL,
+                warning_value REAL,
+                critical_value REAL,
+                status TEXT NOT NULL DEFAULT 'unknown',
+                value REAL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS sensors_host_idx ON sensors(host_id);
+            CREATE TABLE IF NOT EXISTS host_dependencies (
+                parent_host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+                child_host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+                PRIMARY KEY (parent_host_id, child_host_id)
+            );
             CREATE TABLE IF NOT EXISTS host_links (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 source_host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
@@ -379,6 +409,167 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     "Falha ao monitorar o equipamento %s.", host["id"]
                 )
         database.commit()
+        run_sensor_cycle()
+
+    def snmp_v2c_get(address: str, oid: str, community: str) -> float:
+        iterator = get_cmd(
+            SnmpEngine(),
+            CommunityData(community, mpModel=1),
+            UdpTransportTarget((address, 161), timeout=2, retries=1),
+            ContextData(),
+            ObjectType(ObjectIdentity(oid)),
+        )
+        error_indication, error_status, error_index, var_binds = next(iterator)
+        if error_indication:
+            raise RuntimeError(str(error_indication))
+        if error_status:
+            raise RuntimeError(str(error_status.prettyPrint()))
+        value = var_binds[0][1]
+        return float(value)
+
+    def routeros_api_get(address: str, command: str) -> float:
+        user = config_value("routeros_user", "NETMON_ROUTEROS_USER")
+        password = config_value("routeros_password", "NETMON_ROUTEROS_PASSWORD")
+        connection = routeros_api.RouterOsApiPool(
+            address,
+            username=user,
+            password=password,
+            plaintext_login=True,
+        )
+        api = connection.get_api()
+        path, _, action = command.rstrip("/").rpartition("/")
+        resource_path = path or command
+        action = action or "print"
+        resource = api.get_resource(resource_path)
+        result = resource.call(action)
+        connection.disconnect()
+        row = result[0] if result else {}
+        return float(
+            row.get("cpu-load")
+            or row.get("free-memory")
+            or row.get("rx-bits-per-second")
+            or row.get("tx-bits-per-second")
+            or 0
+        )
+
+    def routeros_ssh_get(address: str, command: str) -> float:
+        user = config_value("routeros_ssh_user", "NETMON_ROUTEROS_SSH_USER")
+        password = config_value("routeros_ssh_password", "NETMON_ROUTEROS_SSH_PASSWORD")
+        client = paramiko.SSHClient()
+        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        client.connect(address, username=user, password=password, timeout=5)
+        _, stdout, _ = client.exec_command(command)
+        output = stdout.read().decode("utf-8", "replace")
+        client.close()
+        numbers = re.findall(r"[-+]?\d+(?:\.\d+)?", output)
+        if not numbers:
+            raise RuntimeError("Comando SSH não retornou valor numérico.")
+        return float(numbers[-1])
+
+    def evaluate_threshold(value: float, warning: float | None, critical: float | None) -> str:
+        if critical is not None and value >= critical:
+            return "down"
+        if warning is not None and value >= warning:
+            return "warning"
+        return "up"
+
+    def dependency_paused(host_id: int) -> bool:
+        database = get_db()
+        row = database.execute(
+            """
+            SELECT 1 FROM host_dependencies
+            JOIN host_alert_states ON host_alert_states.host_id = parent_host_id
+            WHERE child_host_id = ? AND host_alert_states.last_online = 0
+            LIMIT 1
+            """,
+            (host_id,),
+        ).fetchone()
+        return row is not None
+
+    def webhook_post(payload: dict[str, Any]) -> None:
+        url = config_value("webhook_url", "NETMON_WEBHOOK_URL")
+        if not url:
+            return
+        text = (
+            f"Sensor {payload.get('metric', 'unknown')}: "
+            f"{payload.get('status', 'unknown')} "
+            f"({payload.get('value', '—')})"
+        )
+        lower_url = url.lower()
+        if "discord.com" in lower_url:
+            body = {"content": text}
+        elif "slack.com" in lower_url or "office.com" in lower_url:
+            body = {"text": text}
+        else:
+            body = payload
+        requests.post(url, json=body, timeout=8).raise_for_status()
+
+    def run_sensor_cycle() -> None:
+        database = get_db()
+        sensors = database.execute(
+            "SELECT id, host_id, protocol, metric, oid_or_command, "
+            "warning_value, critical_value, status FROM sensors"
+        ).fetchall()
+        for sensor in sensors:
+            try:
+                if dependency_paused(sensor["host_id"]):
+                    status = "paused"
+                    value = None
+                else:
+                    community = config_value(
+                        "snmp_community", "NETMON_SNMP_COMMUNITY", "public"
+                    )
+                    if sensor["protocol"] == "snmp_v2c":
+                        value = snmp_v2c_get(
+                            database.execute(
+                                "SELECT address FROM hosts WHERE id = ?",
+                                (sensor["host_id"],),
+                            ).fetchone()["address"],
+                            sensor["oid_or_command"],
+                            community,
+                        )
+                    elif sensor["protocol"] == "routeros_api":
+                        address = database.execute(
+                            "SELECT address FROM hosts WHERE id = ?",
+                            (sensor["host_id"],),
+                        ).fetchone()["address"]
+                        value = routeros_api_get(address, sensor["oid_or_command"])
+                    else:
+                        address = database.execute(
+                            "SELECT address FROM hosts WHERE id = ?",
+                            (sensor["host_id"],),
+                        ).fetchone()["address"]
+                        value = routeros_ssh_get(address, sensor["oid_or_command"])
+                    status = evaluate_threshold(
+                        value,
+                        sensor["warning_value"],
+                        sensor["critical_value"],
+                    )
+                database.execute(
+                    "UPDATE sensors SET status=?, value=?, updated_at=CURRENT_TIMESTAMP "
+                    "WHERE id=?",
+                    (status, value, sensor["id"]),
+                )
+                if status != sensor["status"]:
+                    webhook_post(
+                        {
+                            "type": "sensor_state",
+                            "sensor_id": sensor["id"],
+                            "metric": sensor["metric"],
+                            "status": status,
+                            "value": value,
+                        }
+                    )
+            except Exception:
+                app.logger.exception("Falha no sensor %s.", sensor["id"])
+                database.execute(
+                    "UPDATE sensors SET status='unknown', updated_at=CURRENT_TIMESTAMP "
+                    "WHERE id=?",
+                    (sensor["id"],),
+                )
+        database.commit()
+
+    app.extensions["run_sensor_cycle"] = run_sensor_cycle
 
     app.extensions["monitor_run_once"] = run_monitor_cycle
 
@@ -1623,6 +1814,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 "monitor_interval",
                 "queue_enabled",
                 "redis_url",
+                "snmp_community",
+                "routeros_user",
+                "routeros_password",
+                "routeros_ssh_user",
+                "routeros_ssh_password",
+                "webhook_url",
             )
         }
         return render_template(
@@ -1644,6 +1841,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             "smtp_user",
             "monitor_interval",
             "redis_url",
+            "snmp_community",
+            "routeros_user",
+            "routeros_ssh_user",
+            "webhook_url",
         )
         database = get_db()
         for key in fields:
@@ -1654,7 +1855,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 "updated_at = CURRENT_TIMESTAMP",
                 (key, value),
             )
-        secret_fields = ("telegram_token", "smtp_password")
+        secret_fields = (
+            "telegram_token",
+            "smtp_password",
+            "routeros_password",
+            "routeros_ssh_password",
+        )
         for key in secret_fields:
             value = request.form.get(key, "")
             clear = request.form.get(f"clear_{key}") == "1"
@@ -1709,6 +1915,98 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @admin_or_operator_viewer_required
     def admin_inventory() -> Any:
         return render_admin_section("inventory")
+
+    @app.get("/admin/sensors")
+    @admin_or_operator_viewer_required
+    def admin_sensors() -> Any:
+        database = get_db()
+        hosts = database.execute(
+            "SELECT id, name, address FROM hosts ORDER BY name"
+        ).fetchall()
+        sensors = database.execute(
+            """
+            SELECT sensors.id, sensors.host_id, hosts.name, hosts.address,
+                   sensors.protocol, sensors.metric, sensors.oid_or_command,
+                   sensors.warning_value, sensors.critical_value,
+                   sensors.status, sensors.value, sensors.updated_at
+            FROM sensors JOIN hosts ON hosts.id = sensors.host_id
+            ORDER BY hosts.name, sensors.metric
+            """
+        ).fetchall()
+        dependencies = database.execute(
+            """
+            SELECT parent_host_id, child_host_id,
+                   parent.name AS parent_name, child.name AS child_name
+            FROM host_dependencies
+            JOIN hosts parent ON parent.id = parent_host_id
+            JOIN hosts child ON child.id = child_host_id
+            """
+        ).fetchall()
+        return render_template(
+            "sensors.html",
+            hosts=hosts,
+            sensors=sensors,
+            dependencies=dependencies,
+        )
+
+    @app.post("/admin/sensors")
+    @admin_or_operator_required
+    def create_sensor() -> Any:
+        host_id = request.form.get("host_id", "")
+        protocol = request.form.get("protocol", "")
+        metric = request.form.get("metric", "").strip()
+        oid_or_command = request.form.get("oid_or_command", "").strip()
+        warning = request.form.get("warning_value", "")
+        critical = request.form.get("critical_value", "")
+        if protocol not in {"snmp_v2c", "routeros_api", "routeros_ssh"}:
+            flash("Selecione um protocolo válido.", "error")
+            return redirect(url_for("admin_sensors"))
+        try:
+            warning_value = float(warning) if warning else None
+            critical_value = float(critical) if critical else None
+        except ValueError:
+            flash("Thresholds devem ser números.", "error")
+            return redirect(url_for("admin_sensors"))
+        get_db().execute(
+            "INSERT INTO sensors "
+            "(host_id, protocol, metric, oid_or_command, warning_value, critical_value) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (host_id, protocol, metric, oid_or_command, warning_value, critical_value),
+        )
+        get_db().commit()
+        record_audit(g.user["id"], "create_sensor", f"{host_id} · {metric}")
+        flash("Sensor criado.", "success")
+        return redirect(url_for("admin_sensors"))
+
+    @app.post("/admin/sensors/<int:sensor_id>/delete")
+    @admin_or_operator_required
+    def delete_sensor(sensor_id: int) -> Any:
+        get_db().execute("DELETE FROM sensors WHERE id = ?", (sensor_id,))
+        get_db().commit()
+        record_audit(g.user["id"], "delete_sensor", str(sensor_id))
+        flash("Sensor excluído.", "success")
+        return redirect(url_for("admin_sensors"))
+
+    @app.post("/admin/dependencies")
+    @admin_or_operator_required
+    def create_dependency() -> Any:
+        parent_id = request.form.get("parent_host_id", "")
+        child_id = request.form.get("child_host_id", "")
+        if parent_id == child_id:
+            flash("Pai e filho devem ser equipamentos diferentes.", "error")
+            return redirect(url_for("admin_sensors"))
+        try:
+            get_db().execute(
+                "INSERT INTO host_dependencies "
+                "(parent_host_id, child_host_id) VALUES (?, ?)",
+                (parent_id, child_id),
+            )
+            get_db().commit()
+            flash("Dependência criada.", "success")
+        except sqlite3.IntegrityError:
+            get_db().rollback()
+            flash("Dependência já existe ou equipamento inválido.", "error")
+        return redirect(url_for("admin_sensors"))
 
     @app.post("/admin/clients")
     @admin_or_operator_required
