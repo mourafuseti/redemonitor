@@ -1998,7 +1998,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             """
         ).fetchall()
         return render_template(
-            "sensors.html",
+            "admin.html",
+            section="sensors",
+            section_title="Sensores avançados",
             hosts=hosts,
             sensors=sensors,
             dependencies=dependencies,

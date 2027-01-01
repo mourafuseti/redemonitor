@@ -180,6 +180,16 @@ class MonitorAppTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("MikroTik", response.get_data(as_text=True))
 
+    def test_sensors_page_uses_admin_sidebar_layout(self) -> None:
+        self.login("admin", "secure-test-password")
+        response = self.client.get("/admin/sensors")
+        page = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('class="admin-layout"', page)
+        self.assertIn('class="dashboard-menu"', page)
+        self.assertIn('menu-active', page)
+        self.assertNotIn('sensor-menu', page)
+
     def test_mikrotik_snmp_preset_creates_oid(self) -> None:
         self.login("admin", "secure-test-password")
         self.client.post(

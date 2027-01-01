@@ -296,6 +296,9 @@
   {% endif %}
 </section>
 {% endif %}
+{% if section == 'sensors' %}
+{% include "sensors.html" %}
+{% endif %}
   </div>
 </div>
 <script src="{{ url_for('static', filename='color_controls.js') }}" defer></script>

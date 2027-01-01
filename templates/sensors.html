@@ -1,17 +1,5 @@
-{% extends "base.html" %}
-{% block title %}Sensores · Rede Monitor{% endblock %}
-{% block content %}
-<nav class="dashboard-menu sensor-menu" aria-label="Menu administrativo">
-  <div class="menu-title">MENU</div>
-  <a href="{{ url_for('admin_map') }}"><span aria-hidden="true">⌘</span>Mapa</a>
-  <a href="{{ url_for('admin_config') }}"><span aria-hidden="true">⚙</span>Configurações</a>
-  <a href="{{ url_for('admin_inventory') }}"><span aria-hidden="true">▤</span>Equipamentos</a>
-  <a href="{{ url_for('admin_sensors') }}" class="menu-active"><span aria-hidden="true">⚡</span>Sensores</a>
-  <a href="{{ url_for('noc_page') }}"><span aria-hidden="true">▦</span>NOC fullscreen</a>
-</nav>
-<div class="heading-row">
-  <div><div class="eyebrow">SENSORES AVANÇADOS</div><h1>SNMP / RouterOS / Thresholds</h1><p class="muted">Sensores numéricos com warning, critical e dependências pai/filho.</p></div>
-</div>
+<div class="eyebrow">SENSORES AVANÇADOS</div>
+<p class="muted">Sensores numéricos com warning, critical e dependências pai/filho.</p>
 <div class="admin-grid">
   <section class="panel">
     <h2>Novo sensor</h2>
@@ -70,4 +58,3 @@
 {% if dependencies %}
   <section class="panel inventory"><h2>Dependências</h2><div class="table-wrap"><table><thead><tr><th>Pai</th><th>Filho</th></tr></thead><tbody>{% for dependency in dependencies %}<tr><td>{{ dependency.parent_name }}</td><td>{{ dependency.child_name }}</td></tr>{% endfor %}</tbody></table></div></section>
 {% endif %}
-{% endblock %}
