@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Visão geral · Rede Monitor{% endblock %}
+{% block content %}
+<div class="heading-row">
+  <div><div class="eyebrow">DASHBOARD OPERACIONAL</div><h1>Visão geral</h1><p class="muted">Estados atuais da rede, sensores e equipamentos críticos.</p></div>
+</div>
+<div class="admin-layout">
+  {% include "admin_sidebar.html" %}
+  <div class="admin-main overview-main">
+    <section class="overview-kpi-grid" aria-label="Resumo operacional">
+      <article class="overview-kpi overview-kpi-up"><span>Equipamentos Up</span><strong>{{ host_up }}</strong></article>
+      <article class="overview-kpi overview-kpi-down"><span>Equipamentos Down</span><strong>{{ host_down }}</strong></article>
+      <article class="overview-kpi overview-kpi-unknown"><span>Equipamentos Unknown</span><strong>{{ host_unknown }}</strong></article>
+      <article class="overview-kpi overview-kpi-warning"><span>Sensores Warning</span><strong>{{ sensor_counts.warning }}</strong></article>
+      <article class="overview-kpi overview-kpi-down"><span>Sensores Down</span><strong>{{ sensor_counts.down }}</strong></article>
+      <article class="overview-kpi overview-kpi-paused"><span>Sensores Pausados</span><strong>{{ sensor_counts.paused }}</strong></article>
+    </section>
+    <div class="overview-columns">
+      <section class="panel overview-panel">
+        <h2>Equipamentos críticos</h2>
+        {% if critical_hosts %}
+          <div class="overview-list">
+            {% for host in critical_hosts %}
+              <div class="overview-row"><span class="status-dot status-down"></span><strong>{{ host.name }}</strong><span class="mono muted">{{ host.address }}</span><span class="health-down">DOWN</span></div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <p class="muted">Nenhum equipamento crítico.</p>
+        {% endif %}
+      </section>
+      <section class="panel overview-panel">
+        <h2>Sensores recentes</h2>
+        {% if recent_sensors %}
+          <div class="overview-list">
+            {% for sensor in recent_sensors %}
+              <div class="overview-row"><span class="status-dot status-{{ sensor.status }}"></span><strong>{{ sensor.host_name }}</strong><span>{{ sensor.metric }}</span><span class="mono">{{ sensor.value if sensor.value is not none else '—' }}</span><span class="sensor-status-{{ sensor.status }}">{{ sensor.status }}</span></div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <p class="muted">Nenhum sensor cadastrado.</p>
+        {% endif %}
+      </section>
+    </div>
+    <section class="panel overview-panel">
+      <h2>Todos os sensores</h2>
+      {% if sensors %}
+        <div class="table-wrap"><table><thead><tr><th>Equipamento</th><th>Métrica</th><th>Valor</th><th>Status</th><th>Atualizado</th></tr></thead><tbody>
+          {% for sensor in sensors %}
+            <tr><td>{{ sensor.host_name }}</td><td>{{ sensor.metric }}</td><td class="mono">{{ sensor.value if sensor.value is not none else '—' }}</td><td><span class="sensor-status-{{ sensor.status }}">{{ sensor.status }}</span></td><td class="mono muted">{{ sensor.updated_at }}</td></tr>
+          {% endfor %}
+        </tbody></table></div>
+      {% else %}
+        <p class="muted">Nenhum sensor cadastrado.</p>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}

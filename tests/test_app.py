@@ -232,6 +232,17 @@ class MonitorAppTests(unittest.TestCase):
         self.assertIn('menu-active', page)
         self.assertNotIn('sensor-menu', page)
 
+    def test_overview_dashboard_uses_dense_kpis_and_sidebar(self) -> None:
+        self.login("admin", "secure-test-password")
+        response = self.client.get("/overview")
+        page = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('class="overview-kpi-grid"', page)
+        self.assertIn('class="dashboard-menu"', page)
+        self.assertIn("Visão geral", page)
+        self.assertIn("Equipamentos críticos", page)
+        self.assertIn("Todos os sensores", page)
+
     def test_mikrotik_snmp_preset_creates_oid(self) -> None:
         self.login("admin", "secure-test-password")
         self.client.post(

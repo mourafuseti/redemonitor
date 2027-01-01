@@ -1397,6 +1397,65 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         database.commit()
         return render_template("dashboard.html", hosts=monitored_hosts)
 
+    @app.get("/overview")
+    @admin_or_operator_viewer_required
+    def overview() -> Any:
+        database = get_db()
+        hosts = database.execute(
+            """
+            SELECT hosts.id, hosts.name, hosts.address, hosts.device_type,
+                   hosts.color, host_alert_states.last_online
+            FROM hosts LEFT JOIN host_alert_states
+              ON host_alert_states.host_id = hosts.id
+            ORDER BY hosts.name
+            """
+        ).fetchall()
+        host_ids = [host["id"] for host in hosts]
+        sensors = []
+        if host_ids:
+            placeholders = ",".join("?" for _ in host_ids)
+            sensors = database.execute(
+                f"""
+                SELECT sensors.id, sensors.host_id, sensors.metric,
+                       sensors.status, sensors.value, sensors.updated_at,
+                       hosts.name AS host_name
+                FROM sensors JOIN hosts ON hosts.id = sensors.host_id
+                WHERE sensors.host_id IN ({placeholders})
+                ORDER BY
+                  CASE sensors.status
+                    WHEN 'down' THEN 1
+                    WHEN 'warning' THEN 2
+                    WHEN 'unknown' THEN 3
+                    WHEN 'paused' THEN 4
+                    ELSE 5
+                  END,
+                  sensors.updated_at DESC
+                """,
+                host_ids,
+            ).fetchall()
+        host_up = sum(host["last_online"] == 1 for host in hosts)
+        host_down = sum(host["last_online"] == 0 for host in hosts)
+        host_unknown = len(hosts) - host_up - host_down
+        sensor_counts = {
+            status: sum(sensor["status"] == status for sensor in sensors)
+            for status in ("up", "warning", "down", "paused", "unknown")
+        }
+        critical_hosts = [
+            host for host in hosts if host["last_online"] == 0
+        ]
+        return render_template(
+            "overview.html",
+            section="overview",
+            hosts=hosts,
+            sensors=sensors,
+            host_up=host_up,
+            host_down=host_down,
+            host_unknown=host_unknown,
+            sensor_counts=sensor_counts,
+            critical_hosts=critical_hosts[:8],
+            recent_sensors=sensors[:10],
+        )
+
     @app.get("/mapa")
     @login_required
     def network_map_page() -> Any:
