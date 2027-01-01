@@ -2011,7 +2011,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         hosts = database.execute(
             """
             SELECT hosts.id, hosts.name, hosts.address, hosts.device_type,
-                   hosts.color, users.username
+                   hosts.color, hosts.map_x, hosts.map_y, users.username
             FROM hosts JOIN users ON users.id = hosts.user_id
             ORDER BY users.username, hosts.name
             """

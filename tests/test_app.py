@@ -148,6 +148,38 @@ class MonitorAppTests(unittest.TestCase):
             "mikrotik",
         )
 
+    def test_noc_page_renders_host_with_map_position_columns(self) -> None:
+        self.login("admin", "secure-test-password")
+        self.client.post(
+            "/admin/clients",
+            data={
+                "csrf_token": self.token(),
+                "username": "cliente1",
+                "password": "client-test-password",
+            },
+        )
+        client_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente1",)
+        )[0]
+        self.client.post(
+            "/admin/hosts",
+            data={
+                "csrf_token": self.token(),
+                "name": "MikroTik",
+                "address": "192.168.10.1",
+                "device_type": "mikrotik",
+                "client_id": str(client_id),
+            },
+        )
+        with patch.object(
+            monitor,
+            "ping_host",
+            return_value=(True, "1 ms", None),
+        ):
+            response = self.client.get("/noc")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("MikroTik", response.get_data(as_text=True))
+
     def test_mikrotik_snmp_preset_creates_oid(self) -> None:
         self.login("admin", "secure-test-password")
         self.client.post(
