@@ -17,7 +17,7 @@
 {% if hosts %}
   <div class="host-grid">
     {% for host in hosts %}
-      <section class="panel host-card">
+      <section class="panel host-card" style="--host-color: {{ host.color }}">
         <div class="host-title">
           <div class="host-identity">
             <span class="device-icon" aria-hidden="true">

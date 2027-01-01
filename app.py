@@ -91,6 +91,10 @@ def valid_private_ip(value: str) -> bool:
     )
 
 
+def valid_hex_color(value: str) -> bool:
+    return re.fullmatch(r"#[0-9a-fA-F]{6}", value) is not None
+
+
 def ping_host(address: str) -> tuple[bool, str | None, str | None]:
     if os.name == "nt":
         command = ["ping", "-n", "1", "-w", "1000", address]
@@ -213,6 +217,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 name TEXT NOT NULL,
                 address TEXT NOT NULL,
                 device_type TEXT NOT NULL DEFAULT 'router',
+                color TEXT NOT NULL DEFAULT '#6ee7b7',
                 map_x REAL,
                 map_y REAL,
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE
@@ -308,6 +313,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             database.execute("ALTER TABLE hosts ADD COLUMN map_x REAL")
         if "map_y" not in host_columns:
             database.execute("ALTER TABLE hosts ADD COLUMN map_y REAL")
+        if "color" not in host_columns:
+            database.execute(
+                "ALTER TABLE hosts ADD COLUMN color "
+                "TEXT NOT NULL DEFAULT '#6ee7b7'"
+            )
         admin_exists = database.execute(
             "SELECT 1 FROM users WHERE role = 'admin' LIMIT 1"
         ).fetchone()
@@ -685,6 +695,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     "device_icon": DEVICE_TYPES[host["device_type"]]["icon"],
                     "device_image": DEVICE_TYPES[host["device_type"]].get("image"),
                     "device_label": DEVICE_TYPES[host["device_type"]]["label"],
+                    "color": host["color"],
                     "online": online,
                     "ping_ms": ping_ms,
                     "ping_error": ping_error,
@@ -1108,7 +1119,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         if g.user["role"] != "client":
             return redirect(url_for("admin"))
         hosts = get_db().execute(
-            "SELECT id, name, address, device_type FROM hosts "
+            "SELECT id, name, address, device_type, color FROM hosts "
             "WHERE user_id = ? ORDER BY name",
             (g.user["id"],),
         ).fetchall()
@@ -1133,6 +1144,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     "device_icon": DEVICE_TYPES[host["device_type"]]["icon"],
                     "device_image": DEVICE_TYPES[host["device_type"]].get("image"),
                     "device_label": DEVICE_TYPES[host["device_type"]]["label"],
+                    "color": host["color"],
                     **result,
                 }
             )
@@ -1147,6 +1159,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             hosts = database.execute(
                 """
                 SELECT hosts.id, hosts.name, hosts.address, hosts.device_type,
+                       hosts.color,
                        hosts.map_x, hosts.map_y, users.username
                 FROM hosts JOIN users ON users.id = hosts.user_id
                 ORDER BY users.username, hosts.name
@@ -1156,6 +1169,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             hosts = database.execute(
                 """
                 SELECT hosts.id, hosts.name, hosts.address, hosts.device_type,
+                       hosts.color,
                        hosts.map_x, hosts.map_y, users.username
                 FROM hosts JOIN users ON users.id = hosts.user_id
                 WHERE hosts.user_id = ?
@@ -1247,6 +1261,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             hosts = database.execute(
                 """
                 SELECT hosts.id, hosts.name, hosts.address, hosts.device_type,
+                       hosts.color,
                        users.username
                 FROM hosts JOIN users ON users.id = hosts.user_id
                 ORDER BY users.username, hosts.name
@@ -1535,6 +1550,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         hosts = database.execute(
             """
             SELECT hosts.id, hosts.name, hosts.address, hosts.device_type,
+                   hosts.color,
                    hosts.map_x, hosts.map_y, users.username
             FROM hosts JOIN users ON users.id = hosts.user_id
             ORDER BY users.username, hosts.name
@@ -1911,6 +1927,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         name = request.form.get("name", "").strip()
         address = request.form.get("address", "").strip()
         device_type = request.form.get("device_type", "")
+        color_text = request.form.get("color_text", "").strip().lower()
+        color = (
+            color_text
+            or request.form.get("color", "#6ee7b7").strip().lower()
+        )
         client_id = request.form.get("client_id", "")
         client = get_db().execute(
             "SELECT id FROM users WHERE id = ? AND role = 'client'", (client_id,)
@@ -1926,15 +1947,17 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             flash("Selecione o tipo Internet para esse destino público.", "error")
         elif not valid_private_ip(address) and address not in PUBLIC_INTERNET_TARGETS:
             flash("Informe um endereço IPv4 ou IPv6 privado autorizado.", "error")
+        elif not valid_hex_color(color):
+            flash("Selecione uma cor hexadecimal válida.", "error")
         elif device_type not in DEVICE_TYPES:
             flash("Selecione um tipo de equipamento válido.", "error")
         elif client is None:
             flash("Selecione um cliente válido.", "error")
         else:
             get_db().execute(
-                "INSERT INTO hosts (name, address, device_type, user_id) "
-                "VALUES (?, ?, ?, ?)",
-                (name, address, device_type, client["id"]),
+                "INSERT INTO hosts (name, address, device_type, color, user_id) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (name, address, device_type, color, client["id"]),
             )
             get_db().commit()
             record_audit(g.user["id"], "create_host", f"{name} · {address}")
@@ -1947,6 +1970,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         name = request.form.get("name", "").strip()
         address = request.form.get("address", "").strip()
         device_type = request.form.get("device_type", "")
+        color_text = request.form.get("color_text", "").strip().lower()
+        color = (
+            color_text
+            or request.form.get("color", "#6ee7b7").strip().lower()
+        )
         client_id = request.form.get("client_id", "")
         database = get_db()
         host = database.execute(
@@ -1965,6 +1993,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             flash("Selecione o tipo Internet para esse destino público.", "error")
         elif not valid_private_ip(address) and address not in PUBLIC_INTERNET_TARGETS:
             flash("Informe um endereço IPv4 ou IPv6 privado autorizado.", "error")
+        elif not valid_hex_color(color):
+            flash("Selecione uma cor hexadecimal válida.", "error")
         elif device_type not in DEVICE_TYPES:
             flash("Selecione um tipo de equipamento válido.", "error")
         elif client is None:
@@ -1973,8 +2003,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             try:
                 database.execute(
                     "UPDATE hosts SET name = ?, address = ?, device_type = ?, "
-                    "user_id = ? WHERE id = ?",
-                    (name, address, device_type, client["id"], host_id),
+                    "color = ?, user_id = ? WHERE id = ?",
+                    (name, address, device_type, color, client["id"], host_id),
                 )
                 database.commit()
                 record_audit(

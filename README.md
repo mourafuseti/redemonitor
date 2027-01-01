@@ -9,6 +9,7 @@ Repositório: <https://github.com/mourafuseti/redemonitor>
 - Login com senha armazenada em hash e proteção CSRF nos formulários.
 - Administrador cria contas de cliente.
 - Administrador cadastra equipamentos manualmente e associa cada equipamento a um cliente.
+- Cada equipamento pode ter uma cor personalizada para separar grupos visualmente no mapa e painel.
 - Cliente vê apenas os equipamentos vinculados à própria conta.
 - Painel do cliente consulta ping com latência e testa TCP nas portas 22, 53, 80, 443 e 3389.
 - Cada consulta do painel ou mapa registra um ponto de histórico no SQLite.

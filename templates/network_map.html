@@ -84,7 +84,7 @@
                   data-type="{{ node.device_label }}"
                   data-username="{{ node.username }}"
                   aria-label="{{ node.name }}, {{ node.address }}, {{ 'online' if node.online else 'offline' }}"
-                  style="left: {{ node.x / 10 }}%; top: {{ node.y / map_height * 100 }}%">
+                  style="--host-color: {{ node.color }}; left: {{ node.x / 10 }}%; top: {{ node.y / map_height * 100 }}%">
             <span class="map-node-icon" aria-hidden="true">
               {% if node.device_image %}
                 <img src="{{ url_for('static', filename=node.device_image) }}" alt="" draggable="false">

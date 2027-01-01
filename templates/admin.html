@@ -97,6 +97,11 @@
             <option value="{{ client.id }}">{{ client.username }}</option>
           {% endfor %}
         </select>
+        <label for="host-color">Cor do equipamento</label>
+        <div class="color-control">
+          <input id="host-color" class="color-picker" name="color" type="color" value="#6ee7b7" data-color-picker>
+          <input class="color-text" name="color_text" type="text" value="#6ee7b7" pattern="#[0-9a-fA-F]{6}" aria-label="Cor hexadecimal" data-color-text>
+        </div>
         <button class="button button-primary" type="submit">Cadastrar equipamento</button>
       </form>
     {% else %}
@@ -231,7 +236,7 @@
   {% if hosts %}
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Equipamento</th><th>Endereço</th><th>Cliente</th><th>Editar</th><th>Excluir</th></tr></thead>
+        <thead><tr><th>Equipamento</th><th>Endereço</th><th>Cliente</th><th>Cor</th><th>Editar</th><th>Excluir</th></tr></thead>
         <tbody>
           {% for host in hosts %}
             <tr>
@@ -246,6 +251,7 @@
               </td>
               <td class="mono">{{ host.address }}</td>
               <td>{{ host.username }}</td>
+              <td><span class="device-color-swatch" style="background: {{ host.color }}"></span><span class="mono muted">{{ host.color }}</span></td>
               {% if g.user.role in ['admin', 'operator'] %}
                 <td>
                   <form method="post" action="{{ url_for('edit_host', host_id=host.id) }}" class="host-edit-form">
@@ -262,6 +268,10 @@
                         <option value="{{ client.id }}" {% if client.username == host.username %}selected{% endif %}>{{ client.username }}</option>
                       {% endfor %}
                     </select>
+                    <div class="color-control">
+                      <input class="color-picker" name="color" type="color" value="{{ host.color }}" aria-label="Cor" data-color-picker>
+                      <input class="color-text" name="color_text" type="text" value="{{ host.color }}" pattern="#[0-9a-fA-F]{6}" aria-label="Cor hexadecimal" data-color-text>
+                    </div>
                     <button class="button button-quiet" type="submit">Editar</button>
                   </form>
                 </td>
@@ -272,7 +282,7 @@
                   </form>
                 </td>
               {% else %}
-                <td colspan="2" class="muted">Somente leitura</td>
+                <td colspan="3" class="muted">Somente leitura</td>
               {% endif %}
             </tr>
           {% endfor %}
@@ -286,6 +296,7 @@
 {% endif %}
   </div>
 </div>
+<script src="{{ url_for('static', filename='color_controls.js') }}" defer></script>
 {% if section == 'map' %}
 <script>
   const oldSection = {

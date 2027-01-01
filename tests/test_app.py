@@ -639,6 +639,7 @@ class MonitorAppTests(unittest.TestCase):
                 "name": "Servidor editado",
                 "address": "192.168.10.3",
                 "device_type": "computer",
+                "color": "#ff0000",
                 "client_id": str(client_id),
             },
         )
@@ -649,6 +650,10 @@ class MonitorAppTests(unittest.TestCase):
                 (host_id,),
             ),
             ("Servidor editado", "192.168.10.3", "computer"),
+        )
+        self.assertEqual(
+            self.query("SELECT color FROM hosts WHERE id = ?", (host_id,))[0],
+            "#ff0000",
         )
         response = self.client.post(
             f"/admin/hosts/{host_id}/delete",
