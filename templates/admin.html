@@ -32,6 +32,7 @@
     {% endif %}
     <a href="{{ url_for('admin_inventory') }}" class="{{ 'menu-active' if section == 'inventory' else '' }}"><span aria-hidden="true">▤</span>Equipamentos</a>
     <a href="{{ url_for('admin_sensors') }}" class="{{ 'menu-active' if section == 'sensors' else '' }}"><span aria-hidden="true">⚡</span>Sensores</a>
+    <a href="{{ url_for('noc_page') }}"><span aria-hidden="true">▦</span>NOC fullscreen</a>
     <a class="menu-refresh" href="{{ url_for('admin_map') if section == 'map' else url_for('admin_register') if section == 'register' else url_for('admin_users') if section == 'users' else url_for('admin_inventory') }}"><span aria-hidden="true">↻</span>Atualizar</a>
   </nav>
   <div class="admin-main">

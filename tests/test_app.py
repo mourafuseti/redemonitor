@@ -148,6 +148,148 @@ class MonitorAppTests(unittest.TestCase):
             "mikrotik",
         )
 
+    def test_mikrotik_snmp_preset_creates_oid(self) -> None:
+        self.login("admin", "secure-test-password")
+        self.client.post(
+            "/admin/clients",
+            data={
+                "csrf_token": self.token(),
+                "username": "cliente1",
+                "password": "client-test-password",
+            },
+        )
+        client_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente1",)
+        )[0]
+        self.client.post(
+            "/admin/hosts",
+            data={
+                "csrf_token": self.token(),
+                "name": "MikroTik",
+                "address": "192.168.10.1",
+                "device_type": "mikrotik",
+                "client_id": str(client_id),
+            },
+        )
+        host_id = self.query("SELECT id FROM hosts")[0]
+        response = self.client.post(
+            "/admin/sensors",
+            data={
+                "csrf_token": self.token(),
+                "host_id": str(host_id),
+                "protocol": "snmp_v2c",
+                "preset": "uptime",
+                "metric": "",
+                "oid_or_command": "",
+                "warning_value": "",
+                "critical_value": "",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            self.query(
+                "SELECT oid_or_command FROM sensors WHERE host_id = ?",
+                (host_id,),
+            )[0],
+            "1.3.6.1.2.1.1.3.0",
+        )
+
+    def test_snmp_v2c_sensor_awaits_pysnmp_coroutine(self) -> None:
+        async def fake_get_cmd(*_args: object, **_kwargs: object) -> tuple:
+            return (None, 0, 0, [(None, 42)])
+
+        self.login("admin", "secure-test-password")
+        self.client.post(
+            "/admin/clients",
+            data={
+                "csrf_token": self.token(),
+                "username": "cliente1",
+                "password": "client-test-password",
+            },
+        )
+        client_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente1",)
+        )[0]
+        self.client.post(
+            "/admin/hosts",
+            data={
+                "csrf_token": self.token(),
+                "name": "MikroTik",
+                "address": "192.168.10.1",
+                "device_type": "mikrotik",
+                "client_id": str(client_id),
+            },
+        )
+        host_id = self.query("SELECT id FROM hosts")[0]
+        self.client.post(
+            "/admin/sensors",
+            data={
+                "csrf_token": self.token(),
+                "host_id": str(host_id),
+                "protocol": "snmp_v2c",
+                "preset": "uptime",
+                "metric": "",
+                "oid_or_command": "",
+                "warning_value": "",
+                "critical_value": "",
+            },
+        )
+        with patch.object(monitor, "get_cmd", new=fake_get_cmd):
+            with self.application.app_context():
+                self.application.extensions["run_sensor_cycle"]()
+        status, value = self.query(
+            "SELECT status, value FROM sensors WHERE host_id = ?", (host_id,)
+        )
+        self.assertEqual(status, "up")
+        self.assertEqual(value, 42.0)
+
+    def test_routeros_command_preset_creates_command(self) -> None:
+        self.login("admin", "secure-test-password")
+        self.client.post(
+            "/admin/clients",
+            data={
+                "csrf_token": self.token(),
+                "username": "cliente1",
+                "password": "client-test-password",
+            },
+        )
+        client_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente1",)
+        )[0]
+        self.client.post(
+            "/admin/hosts",
+            data={
+                "csrf_token": self.token(),
+                "name": "MikroTik",
+                "address": "192.168.10.1",
+                "device_type": "mikrotik",
+                "client_id": str(client_id),
+            },
+        )
+        host_id = self.query("SELECT id FROM hosts")[0]
+        response = self.client.post(
+            "/admin/sensors",
+            data={
+                "csrf_token": self.token(),
+                "host_id": str(host_id),
+                "protocol": "routeros_api",
+                "preset": "routeros_api_interface_traffic",
+                "metric": "",
+                "oid_or_command": "",
+                "interface_name": "ether2",
+                "warning_value": "",
+                "critical_value": "",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            self.query(
+                "SELECT oid_or_command FROM sensors WHERE host_id = ?",
+                (host_id,),
+            )[0],
+            "/interface/monitor-traffic interface=ether2 once",
+        )
+
     def test_ping_host_extracts_numeric_and_sub_millisecond_latency(self) -> None:
         for output, expected in (
             ("Resposta de 192.168.1.1: tempo=12ms TTL=64", "12 ms"),

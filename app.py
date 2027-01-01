@@ -1,5 +1,6 @@
 import csv
 import functools
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -17,6 +18,8 @@ import ssl
 import subprocess
 import sys
 import threading
+import shlex
+import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -55,6 +58,7 @@ from pysnmp.hlapi.v3arch import (
     get_cmd,
 )
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.utils import secure_filename
 
 
 MONITORED_PORTS = {
@@ -87,6 +91,28 @@ DEVICE_TYPES = {
 
 F = TypeVar("F", bound=Callable[..., Any])
 STATIC_FOLDER = Path(__file__).parent / "static"
+NOC_FOLDER = STATIC_FOLDER / "noc"
+
+MIKROTIK_SNMP_PRESETS = {
+    "uptime": {"label": "Uptime", "oid": "1.3.6.1.2.1.1.3.0"},
+    "cpu_load": {"label": "CPU load", "oid": "1.3.6.1.4.1.14988.1.1.3.11.0"},
+    "free_memory": {"label": "Memória livre", "oid": "1.3.6.1.4.1.14988.1.1.3.10.0"},
+    "total_memory": {"label": "Memória total", "oid": "1.3.6.1.4.1.14988.1.1.3.7.0"},
+    "core_voltage": {"label": "Tensão core", "oid": "1.3.6.1.4.1.14988.1.1.3.1.0"},
+    "current": {"label": "Corrente", "oid": "1.3.6.1.4.1.14988.1.1.3.3.0"},
+    "if_in_octets": {"label": "Entrada interface", "oid": "1.3.6.1.2.1.31.1.1.1.6.{index}"},
+    "if_out_octets": {"label": "Saída interface", "oid": "1.3.6.1.2.1.31.1.1.1.10.{index}"},
+    "if_oper_status": {"label": "Estado interface", "oid": "1.3.6.1.2.1.2.2.1.8.{index}"},
+}
+
+ROUTEROS_COMMAND_PRESETS = {
+    "routeros_api_cpu": {"label": "CPU API", "command": "/system/resource/print"},
+    "routeros_api_ram": {"label": "RAM API", "command": "/system/resource/print"},
+    "routeros_api_interface_traffic": {"label": "Tráfego interface API", "command": "/interface/monitor-traffic interface={interface} once"},
+    "routeros_ssh_cpu": {"label": "CPU SSH", "command": "/system resource print"},
+    "routeros_ssh_ram": {"label": "RAM SSH", "command": "/system resource print"},
+    "routeros_ssh_interface_traffic": {"label": "Tráfego interface SSH", "command": "/interface monitor-traffic {interface} once"},
+}
 
 
 def valid_private_ip(value: str) -> bool:
@@ -192,6 +218,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.environ.get("NETMON_COOKIE_SECURE") == "1",
+        MAX_CONTENT_LENGTH=5_000_000,
     )
     if test_config:
         app.config.update(test_config)
@@ -298,6 +325,17 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 parent_host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
                 child_host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
                 PRIMARY KEY (parent_host_id, child_host_id)
+            );
+            CREATE TABLE IF NOT EXISTS noc_floorplans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                filename TEXT NOT NULL,
+                uploaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE IF NOT EXISTS noc_positions (
+                host_id INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+                x REAL NOT NULL,
+                y REAL NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
             CREATE TABLE IF NOT EXISTS host_links (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -413,14 +451,21 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         run_sensor_cycle()
 
     def snmp_v2c_get(address: str, oid: str, community: str) -> float:
-        iterator = get_cmd(
-            SnmpEngine(),
-            CommunityData(community, mpModel=1),
-            UdpTransportTarget((address, 161), timeout=2, retries=1),
-            ContextData(),
-            ObjectType(ObjectIdentity(oid)),
-        )
-        error_indication, error_status, error_index, var_binds = next(iterator)
+        async def query() -> tuple:
+            target = await UdpTransportTarget.create(
+                (address, 161),
+                timeout=2,
+                retries=1,
+            )
+            return await get_cmd(
+                SnmpEngine(),
+                CommunityData(community, mpModel=1),
+                target,
+                ContextData(),
+                ObjectType(ObjectIdentity(oid)),
+            )
+
+        error_indication, error_status, error_index, var_binds = asyncio.run(query())
         if error_indication:
             raise RuntimeError(str(error_indication))
         if error_status:
@@ -438,11 +483,20 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             plaintext_login=True,
         )
         api = connection.get_api()
-        path, _, action = command.rstrip("/").rpartition("/")
-        resource_path = path or command
+        tokens = shlex.split(command)
+        first = tokens[0] if tokens else command
+        path, _, action = first.rstrip("/").rpartition("/")
+        resource_path = path or first
         action = action or "print"
+        args = {}
+        for token in tokens[1:]:
+            if "=" in token:
+                key, value = token.split("=", 1)
+                args[key] = value
+            else:
+                args[token] = ""
         resource = api.get_resource(resource_path)
-        result = resource.call(action)
+        result = resource.call(action, args)
         connection.disconnect()
         row = result[0] if result else {}
         return float(
@@ -1950,17 +2004,136 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             dependencies=dependencies,
         )
 
+    @app.get("/noc")
+    @admin_or_operator_viewer_required
+    def noc_page() -> Any:
+        database = get_db()
+        hosts = database.execute(
+            """
+            SELECT hosts.id, hosts.name, hosts.address, hosts.device_type,
+                   hosts.color, users.username
+            FROM hosts JOIN users ON users.id = hosts.user_id
+            ORDER BY users.username, hosts.name
+            """
+        ).fetchall()
+        map_nodes, _map_links, _map_height, _online_count = build_map_view(hosts)
+        sensors = database.execute(
+            """
+            SELECT host_id, metric, status, value
+            FROM sensors
+            ORDER BY host_id, metric
+            """
+        ).fetchall()
+        sensors_by_host = {}
+        for sensor in sensors:
+            sensors_by_host.setdefault(sensor["host_id"], []).append(dict(sensor))
+        positions = {
+            row["host_id"]: {"x": row["x"], "y": row["y"]}
+            for row in database.execute(
+                "SELECT host_id, x, y FROM noc_positions"
+            ).fetchall()
+        }
+        floorplan = database.execute(
+            "SELECT filename FROM noc_floorplans ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        return render_template(
+            "noc.html",
+            map_nodes=map_nodes,
+            sensors_by_host=sensors_by_host,
+            positions=positions,
+            floorplan=floorplan["filename"] if floorplan else None,
+        )
+
+    @app.post("/noc/floorplan")
+    @admin_or_operator_required
+    def upload_noc_floorplan() -> Any:
+        uploaded = request.files.get("floorplan")
+        if uploaded is None or not uploaded.filename:
+            flash("Selecione uma imagem de planta.", "error")
+            return redirect(url_for("noc_page"))
+        suffix = Path(uploaded.filename).suffix.lower()
+        if suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
+            flash("Use PNG, JPG ou WebP.", "error")
+            return redirect(url_for("noc_page"))
+        NOC_FOLDER.mkdir(parents=True, exist_ok=True)
+        filename = f"{uuid.uuid4().hex}_{secure_filename(uploaded.filename)}"
+        uploaded.save(NOC_FOLDER / filename)
+        database = get_db()
+        database.execute(
+            "INSERT INTO noc_floorplans (filename) VALUES (?)", (filename,)
+        )
+        database.commit()
+        record_audit(g.user["id"], "upload_noc_floorplan", filename)
+        flash("Planta enviada.", "success")
+        return redirect(url_for("noc_page"))
+
+    @app.get("/noc/floorplan/<path:filename>")
+    @login_required
+    def noc_floorplan(filename: str) -> Any:
+        return send_from_directory(NOC_FOLDER, filename)
+
+    @app.post("/noc/position")
+    @admin_or_operator_required
+    def update_noc_position() -> Any:
+        try:
+            host_id = int(request.form.get("host_id", ""))
+            x = float(request.form.get("x", ""))
+            y = float(request.form.get("y", ""))
+        except ValueError:
+            return jsonify(error="Posição inválida."), 400
+        if not 0 <= x <= 100 or not 0 <= y <= 100:
+            return jsonify(error="Posição fora dos limites."), 400
+        database = get_db()
+        database.execute(
+            "INSERT INTO noc_positions (host_id, x, y) VALUES (?, ?, ?) "
+            "ON CONFLICT(host_id) DO UPDATE SET x=excluded.x, y=excluded.y, "
+            "updated_at=CURRENT_TIMESTAMP",
+            (host_id, x, y),
+        )
+        database.commit()
+        return jsonify(success=True)
+
     @app.post("/admin/sensors")
     @admin_or_operator_required
     def create_sensor() -> Any:
         host_id = request.form.get("host_id", "")
         protocol = request.form.get("protocol", "")
+        preset = request.form.get("preset", "custom")
         metric = request.form.get("metric", "").strip()
         oid_or_command = request.form.get("oid_or_command", "").strip()
+        interface_index = request.form.get("interface_index", "").strip()
+        interface_name = request.form.get("interface_name", "").strip()
         warning = request.form.get("warning_value", "")
         critical = request.form.get("critical_value", "")
         if protocol not in {"snmp_v2c", "routeros_api", "routeros_ssh"}:
             flash("Selecione um protocolo válido.", "error")
+            return redirect(url_for("admin_sensors"))
+        if preset != "custom":
+            if preset in MIKROTIK_SNMP_PRESETS:
+                oid_or_command = MIKROTIK_SNMP_PRESETS[preset]["oid"].replace(
+                    "{index}", interface_index
+                )
+                metric = metric or MIKROTIK_SNMP_PRESETS[preset]["label"]
+            elif preset in ROUTEROS_COMMAND_PRESETS:
+                oid_or_command = ROUTEROS_COMMAND_PRESETS[preset]["command"].replace(
+                    "{interface}", interface_name or "ether1"
+                )
+                metric = metric or ROUTEROS_COMMAND_PRESETS[preset]["label"]
+            else:
+                flash("Preset inválido.", "error")
+                return redirect(url_for("admin_sensors"))
+        if preset in {
+            "if_in_octets",
+            "if_out_octets",
+            "if_oper_status",
+        } and not interface_index:
+            flash("Informe o índice da interface SNMP.", "error")
+            return redirect(url_for("admin_sensors"))
+        if not metric:
+            flash("Informe a métrica.", "error")
+            return redirect(url_for("admin_sensors"))
+        if not oid_or_command:
+            flash("Informe OID ou comando.", "error")
             return redirect(url_for("admin_sensors"))
         try:
             warning_value = float(warning) if warning else None

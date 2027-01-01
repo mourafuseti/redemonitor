@@ -34,6 +34,8 @@ Repositório: <https://github.com/mourafuseti/redemonitor>
 - Página `/mapa` mostra somente a topologia em visualização separada.
 - Página `/screenshots` mostra galeria PNG e captura todas as páginas selecionadas.
 - `/admin/config` configura Telegram, SMTP/e-mail, scheduler e fila RQ/Redis persistidos no SQLite.
+- `/admin/sensors` cria sensores SNMP v2c/RouterOS com presets MikroTik, thresholds e dependências.
+- NOC fullscreen com planta/upload, sensores arrastáveis e estados.
 - Screenshots sensíveis são acessíveis somente por administrador autenticado.
 - SMTP valida certificado/hostname; Redis remoto exige `rediss://` com senha.
 - A configuração Telegram/SMTP é editada em `/admin/config`; token/senha em branco mantêm o valor atual.
@@ -42,6 +44,7 @@ Repositório: <https://github.com/mourafuseti/redemonitor>
 - Cliente vê no `/mapa` somente os próprios equipamentos; administrador vê todos.
 - `/mapa` possui botões `−` e `+` para ajustar o zoom, útil com muitos equipamentos.
 - O mapa administrativo também possui botões `−` e `+`; o zoom é visual e não altera posições salvas.
+- `/noc` oferece fullscreen com planta/upload, sensores arrastáveis e estados online/sensor.
 - Os cartões dos equipamentos no `/admin/map` e `/mapa` usam 70% do tamanho base, 30% menores que o tamanho original.
 - O mapa possui busca, filtro por cliente, ajustar à seleção, fullscreen, mini-mapa e agrupamento visual por cliente no `/mapa`.
 - O zoom usa canvas físico rolável: o canvas ocupa toda a largura lateral, a grade permanece fixa, barras horizontais/verticais ficam disponíveis e o fundo vazio pode ser arrastado para panear.

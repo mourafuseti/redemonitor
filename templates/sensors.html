@@ -1,6 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Sensores · Rede Monitor{% endblock %}
 {% block content %}
+<nav class="dashboard-menu sensor-menu" aria-label="Menu administrativo">
+  <div class="menu-title">MENU</div>
+  <a href="{{ url_for('admin_map') }}"><span aria-hidden="true">⌘</span>Mapa</a>
+  <a href="{{ url_for('admin_config') }}"><span aria-hidden="true">⚙</span>Configurações</a>
+  <a href="{{ url_for('admin_inventory') }}"><span aria-hidden="true">▤</span>Equipamentos</a>
+  <a href="{{ url_for('admin_sensors') }}" class="menu-active"><span aria-hidden="true">⚡</span>Sensores</a>
+  <a href="{{ url_for('noc_page') }}"><span aria-hidden="true">▦</span>NOC fullscreen</a>
+</nav>
 <div class="heading-row">
   <div><div class="eyebrow">SENSORES AVANÇADOS</div><h1>SNMP / RouterOS / Thresholds</h1><p class="muted">Sensores numéricos com warning, critical e dependências pai/filho.</p></div>
 </div>
@@ -11,7 +19,28 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label>Equipamento</label><select name="host_id" required>{% for host in hosts %}<option value="{{ host.id }}">{{ host.name }} · {{ host.address }}</option>{% endfor %}</select>
       <label>Protocolo</label><select name="protocol" required><option value="snmp_v2c">SNMP v2c</option><option value="routeros_api">RouterOS API</option><option value="routeros_ssh">RouterOS SSH</option></select>
-      <label>Métrica</label><input name="metric" placeholder="cpu / ram / bandwidth / custom" required>
+      <label>Preset MikroTik</label>
+      <select name="preset">
+        <option value="custom">Customizado</option>
+        <option value="uptime">SNMP uptime</option>
+        <option value="cpu_load">SNMP CPU load</option>
+        <option value="free_memory">SNMP memória livre</option>
+        <option value="total_memory">SNMP memória total</option>
+        <option value="core_voltage">SNMP tensão core</option>
+        <option value="current">SNMP corrente</option>
+        <option value="if_in_octets">SNMP entrada interface</option>
+        <option value="if_out_octets">SNMP saída interface</option>
+        <option value="if_oper_status">SNMP estado interface</option>
+        <option value="routeros_api_cpu">RouterOS API CPU</option>
+        <option value="routeros_api_ram">RouterOS API RAM</option>
+        <option value="routeros_api_interface_traffic">RouterOS API tráfego interface</option>
+        <option value="routeros_ssh_cpu">RouterOS SSH CPU</option>
+        <option value="routeros_ssh_ram">RouterOS SSH RAM</option>
+        <option value="routeros_ssh_interface_traffic">RouterOS SSH tráfego interface</option>
+      </select>
+      <label>Índice interface SNMP</label><input name="interface_index" inputmode="numeric" placeholder="1">
+      <label>Nome interface RouterOS</label><input name="interface_name" placeholder="ether1">
+      <label>Métrica</label><input name="metric" placeholder="cpu / ram / bandwidth / custom">
       <label>OID ou comando</label><input name="oid_or_command" placeholder="1.3.6.1... ou /system/resource/print" required>
       <label>Warning >=</label><input name="warning_value" inputmode="decimal" placeholder="80">
       <label>Critical >=</label><input name="critical_value" inputmode="decimal" placeholder="90">
