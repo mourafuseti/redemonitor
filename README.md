@@ -12,7 +12,7 @@ Repositório: <https://github.com/mourafuseti/redemonitor>
 - O tipo MikroTik está disponível no cadastro, edição, descoberta e mapa.
 - Cada equipamento pode ter uma cor personalizada para separar grupos visualmente no mapa e painel.
 - Cliente vê apenas os equipamentos vinculados à própria conta.
-- Painel do cliente consulta ping com latência e testa TCP nas portas 22, 53, 80, 443 e 3389.
+- Painel do cliente consulta ping com latência e testa TCP nas portas 22, 53, 80, 443, 3389, 135, 139, 445 e 2179.
 - Cada consulta do painel ou mapa registra um ponto de histórico no SQLite.
 - Página de histórico por equipamento mostra gráficos locais de latência e estado online/offline.
 - Monitoramento automático em segundo plano repete consultas em intervalo configurável.

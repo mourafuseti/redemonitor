@@ -1526,7 +1526,7 @@ class MonitorAppTests(unittest.TestCase):
         self.assertTrue(result["online"])
         self.assertEqual(
             [port["number"] for port in result["ports"]],
-            [22, 53, 80, 443, 3389],
+            [22, 53, 80, 443, 3389, 135, 139, 445, 2179],
         )
         self.assertEqual(
             [port["number"] for port in result["ports"] if port["is_open"]],

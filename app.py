@@ -67,6 +67,10 @@ MONITORED_PORTS = {
     80: "HTTP",
     443: "HTTPS",
     3389: "RDP",
+    135: "MSRPC",
+    139: "NetBIOS-SSN",
+    445: "Microsoft-DS",
+    2179: "VMRDP",
 }
 
 PUBLIC_INTERNET_TARGETS = {
