@@ -1,4 +1,5 @@
 import csv
+from concurrent.futures import ThreadPoolExecutor
 import functools
 import asyncio
 import base64
@@ -71,6 +72,25 @@ MONITORED_PORTS = {
     139: "NetBIOS-SSN",
     445: "Microsoft-DS",
     2179: "VMRDP",
+    1900: "UPNP",
+    21: "FTP",
+    23: "Telnet",
+    25: "SMTP",
+    110: "POP3",
+    143: "IMAP",
+    389: "LDAP",
+    465: "SMTPS",
+    587: "SMTP Submission",
+    636: "LDAPS",
+    8080: "HTTP Alternativo",
+    8443: "HTTPS Alternativo",
+    9100: "Impressora",
+    3306: "MySQL",
+    1433: "MSSQL",
+    5432: "PostgreSQL",
+    6379: "Redis",
+    27017: "MongoDB",
+    9200: "Elasticsearch",
 }
 
 PUBLIC_INTERNET_TARGETS = {
@@ -191,14 +211,17 @@ def check_host(address: str) -> dict[str, Any]:
         }
 
     online, ping_ms, ping_error = ping_host(address)
-    ports = []
-    for port, service in MONITORED_PORTS.items():
+    def check_port(item: tuple[int, str]) -> dict[str, Any]:
+        port, service = item
         try:
             with socket.create_connection((address, port), timeout=0.4):
                 is_open = True
         except OSError:
             is_open = False
-        ports.append({"number": port, "service": service, "is_open": is_open})
+        return {"number": port, "service": service, "is_open": is_open}
+
+    with ThreadPoolExecutor(max_workers=16) as executor:
+        ports = list(executor.map(check_port, MONITORED_PORTS.items()))
     return {
         "online": online,
         "ping_ms": ping_ms,
