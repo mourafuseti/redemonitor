@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import hmac
+import io
 import re
 import sqlite3
 import tempfile
@@ -179,6 +180,47 @@ class MonitorAppTests(unittest.TestCase):
             response = self.client.get("/noc")
         self.assertEqual(response.status_code, 200)
         self.assertIn("MikroTik", response.get_data(as_text=True))
+        self.assertIn('href="/admin/map"', response.get_data(as_text=True))
+        self.assertIn(">Voltar</a>", response.get_data(as_text=True))
+
+    def test_noc_floorplan_upload_accepts_multipart_csrf(self) -> None:
+        self.login("admin", "secure-test-password")
+        self.client.get("/noc")
+        response = self.client.post(
+            "/noc/floorplan",
+            data={
+                "csrf_token": self.token(),
+                "floorplan": (io.BytesIO(b"fake-png"), "planta.png"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            self.query("SELECT COUNT(*) FROM noc_floorplans")[0],
+            1,
+        )
+
+    def test_noc_floorplan_uses_cover_fit(self) -> None:
+        self.login("admin", "secure-test-password")
+        database = sqlite3.connect(self.application.config["DATABASE"])
+        try:
+            database.execute(
+                "INSERT INTO noc_floorplans (filename) VALUES (?)",
+                ("planta.png",),
+            )
+            database.commit()
+        finally:
+            database.close()
+        response = self.client.get("/noc")
+        page = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('class="noc-viewport has-floorplan"', page)
+        self.assertIn('id="noc-floorplan-image"', page)
+        self.assertIn('id="noc-floorplan-out"', page)
+        self.assertIn('id="noc-floorplan-in"', page)
+        self.assertIn('id="noc-floorplan-fit"', page)
+        self.assertIn("1920×1080 px", page)
+        self.assertIn("proporção 16:9", page)
 
     def test_sensors_page_uses_admin_sidebar_layout(self) -> None:
         self.login("admin", "secure-test-password")

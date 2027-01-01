@@ -136,7 +136,7 @@ Abra `http://127.0.0.1:5000/login`.
 
 O administrador inicial é criado somente quando o banco ainda não contém um administrador. Depois disso, `NETMON_ADMIN_USER` e `NETMON_ADMIN_PASSWORD` não são necessários para iniciar o sistema.
 
-O banco SQLite padrão fica em `instance/netmon.sqlite`. A chave secreta acima é gerada a cada execução; para produção, configure uma chave persistente.
+O banco SQLite padrão fica em `instance/netmon.sqlite`. A chave secreta acima é gerada a cada execução. Ao executar `run_prod.py`, a chave persistente é criada/recuperada em `instance/secret.key`; configure `NETMON_SECRET_KEY` para usar uma chave externa.
 
 ## Configuração opcional
 

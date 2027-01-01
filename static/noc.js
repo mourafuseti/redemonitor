@@ -1,8 +1,35 @@
 (function () {
   const viewport = document.getElementById("noc-viewport");
   const fullscreen = document.getElementById("noc-fullscreen");
+  const floorplanImage = document.getElementById("noc-floorplan-image");
+  const floorplanOut = document.getElementById("noc-floorplan-out");
+  const floorplanIn = document.getElementById("noc-floorplan-in");
+  const floorplanFit = document.getElementById("noc-floorplan-fit");
   if (!viewport) return;
   const nodes = [...viewport.querySelectorAll(".noc-node")];
+  let floorplanScale = 1;
+  let floorplanX = 0;
+  let floorplanY = 0;
+  let floorplanDragging = false;
+  let floorplanPointer = null;
+  let floorplanStart = null;
+
+  function applyFloorplanTransform() {
+    if (!floorplanImage) return;
+    floorplanImage.style.transform = `translate(${floorplanX}px, ${floorplanY}px) scale(${floorplanScale})`;
+  }
+
+  function setFloorplanScale(scale) {
+    floorplanScale = Math.max(0.5, Math.min(4, scale));
+    applyFloorplanTransform();
+  }
+
+  function fitFloorplan() {
+    floorplanScale = 1;
+    floorplanX = 0;
+    floorplanY = 0;
+    applyFloorplanTransform();
+  }
 
   async function savePosition(node) {
     const body = new URLSearchParams({
@@ -25,6 +52,7 @@
       node.setPointerCapture(event.pointerId);
       event.preventDefault();
     });
+
     node.addEventListener("pointermove", (event) => {
       if (!dragging) return;
       const bounds = viewport.getBoundingClientRect();
@@ -41,6 +69,39 @@
       node.releasePointerCapture(event.pointerId);
       await savePosition(node);
     });
+  });
+
+  floorplanOut?.addEventListener("click", () => setFloorplanScale(floorplanScale - 0.25));
+  floorplanIn?.addEventListener("click", () => setFloorplanScale(floorplanScale + 0.25));
+  floorplanFit?.addEventListener("click", fitFloorplan);
+
+  viewport.addEventListener("pointerdown", (event) => {
+    if (!floorplanImage || event.target !== viewport) return;
+    floorplanDragging = true;
+    floorplanPointer = event.pointerId;
+    floorplanStart = {
+      x: event.clientX,
+      y: event.clientY,
+      floorplanX,
+      floorplanY,
+    };
+    viewport.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+
+  viewport.addEventListener("pointermove", (event) => {
+    if (!floorplanDragging || event.pointerId !== floorplanPointer || !floorplanStart) return;
+    floorplanX = floorplanStart.floorplanX + event.clientX - floorplanStart.x;
+    floorplanY = floorplanStart.floorplanY + event.clientY - floorplanStart.y;
+    applyFloorplanTransform();
+  });
+
+  viewport.addEventListener("pointerup", (event) => {
+    if (!floorplanDragging || event.pointerId !== floorplanPointer) return;
+    floorplanDragging = false;
+    floorplanPointer = null;
+    floorplanStart = null;
+    viewport.releasePointerCapture(event.pointerId);
   });
 
   fullscreen?.addEventListener("click", () => {

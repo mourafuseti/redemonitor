@@ -3,18 +3,30 @@
 {% block content %}
 <div class="noc-toolbar">
   <div><div class="eyebrow">NOC FULLSCREEN</div><h1>Planta da rede</h1></div>
-  <div>
+  <div class="noc-actions">
+    <a class="button button-secondary" href="{{ url_for('admin_map') }}">Voltar</a>
     <button id="noc-fullscreen" class="button button-secondary" type="button">Tela cheia</button>
+    {% if floorplan %}
+      <button id="noc-floorplan-out" class="button button-secondary" type="button" aria-label="Diminuir planta">−</button>
+      <button id="noc-floorplan-in" class="button button-secondary" type="button" aria-label="Aumentar planta">+</button>
+      <button id="noc-floorplan-fit" class="button button-secondary" type="button">Ajustar planta</button>
+    {% endif %}
     {% if g.user.role in ['admin', 'operator'] %}
-      <form method="post" action="{{ url_for('upload_noc_floorplan') }}" enctype="multipart/form-data" class="noc-upload">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <input name="floorplan" type="file" accept=".png,.jpg,.jpeg,.webp" required>
-        <button class="button button-primary" type="submit">Enviar planta</button>
-      </form>
+      <div class="noc-upload-area">
+        <form method="post" action="{{ url_for('upload_noc_floorplan') }}" enctype="multipart/form-data" class="noc-upload">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input name="floorplan" type="file" accept=".png,.jpg,.jpeg,.webp" required>
+          <button class="button button-primary" type="submit">Enviar planta</button>
+        </form>
+        <p class="noc-upload-hint">Tamanho recomendado para criação: 1920×1080 px (proporção 16:9). Use PNG, JPG ou WebP, máximo 5 MB.</p>
+      </div>
     {% endif %}
   </div>
 </div>
-<div id="noc-viewport" class="noc-viewport" data-csrf-token="{{ csrf_token() }}" {% if floorplan %}style="background-image: url('{{ url_for('noc_floorplan', filename=floorplan) }}')"{% endif %}>
+<div id="noc-viewport" class="noc-viewport{% if floorplan %} has-floorplan{% endif %}" data-csrf-token="{{ csrf_token() }}">
+  {% if floorplan %}
+    <img id="noc-floorplan-image" class="noc-floorplan-image" src="{{ url_for('noc_floorplan', filename=floorplan) }}" alt="Planta da rede">
+  {% endif %}
   {% for node in map_nodes %}
     {% set pos = positions.get(node.id, {'x': 50, 'y': 50}) %}
     {% set sensor_list = sensors_by_host.get(node.id, []) %}

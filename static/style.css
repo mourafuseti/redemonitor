@@ -229,9 +229,14 @@ input:focus, select:focus { border-color: var(--blue); box-shadow: 0 0 0 3px #70
 }
 .device-color-swatch { display: inline-block; width: 18px; height: 18px; margin-right: 8px; border: 1px solid #ffffff40; border-radius: 4px; vertical-align: middle; }
 .noc-toolbar { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; margin-bottom: 18px; }
+.noc-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.noc-upload-area { display: grid; gap: 6px; justify-items: end; }
 .noc-upload { display: flex; align-items: center; gap: 8px; }
 .noc-upload input { width: auto; }
+.noc-upload-hint { max-width: 520px; margin: 0; color: var(--muted); font-size: .75rem; text-align: right; }
 .noc-viewport { position: relative; width: 100%; height: min(78vh, 900px); min-height: 620px; overflow: hidden; border: 1px solid #344765; border-radius: 12px; background: #0c1322 linear-gradient(#ffffff0a 1px, transparent 1px), linear-gradient(90deg, #ffffff0a 1px, transparent 1px); background-size: 25px 25px, 25px 25px; background-position: center; background-repeat: no-repeat; }
+.noc-viewport.has-floorplan { background-size: cover !important; background-position: center; background-repeat: no-repeat; }
+.noc-floorplan-image { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; object-fit: cover; object-position: center; pointer-events: none; user-select: none; transform-origin: center; }
 .noc-viewport:fullscreen { height: 100vh; min-height: 100vh; border: 0; border-radius: 0; }
 .noc-node { position: absolute; z-index: 2; display: grid; gap: 3px; width: 150px; padding: 9px; transform: translate(-50%, -50%); border: 1px solid #40516d; border-top: 3px solid var(--host-color, var(--accent)); border-radius: 8px; background: #121a2ddd; color: var(--text); font: inherit; text-align: left; cursor: grab; touch-action: none; }
 .noc-node strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
