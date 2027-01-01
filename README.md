@@ -34,6 +34,7 @@ Repositório: <https://github.com/mourafuseti/redemonitor>
 - Página `/mapa` mostra somente a topologia em visualização separada.
 - Página `/screenshots` mostra galeria PNG e captura todas as páginas selecionadas.
 - `/admin/config` configura Telegram, SMTP/e-mail, scheduler e fila RQ/Redis persistidos no SQLite.
+- `/admin/config` também edita o nome do sistema e envia o logo exibido no topo de todas as páginas.
 - `/admin/sensors` cria sensores SNMP v2c/RouterOS com presets MikroTik, thresholds e dependências.
 - NOC fullscreen com planta/upload, sensores arrastáveis e estados.
 - Screenshots sensíveis são acessíveis somente por administrador autenticado.

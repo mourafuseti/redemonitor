@@ -116,6 +116,7 @@ DEVICE_TYPES = {
 F = TypeVar("F", bound=Callable[..., Any])
 STATIC_FOLDER = Path(__file__).parent / "static"
 NOC_FOLDER = STATIC_FOLDER / "noc"
+BRANDING_FOLDER = STATIC_FOLDER / "branding"
 
 MIKROTIK_SNMP_PRESETS = {
     "uptime": {"label": "Uptime", "oid": "1.3.6.1.2.1.1.3.0"},
@@ -745,7 +746,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 session["_csrf_token"] = secrets.token_urlsafe(32)
             return session["_csrf_token"]
 
-        return {"csrf_token": csrf_token}
+        return {
+            "csrf_token": csrf_token,
+            "system_name": read_setting("system_name", "Rede Monitor"),
+            "system_logo": read_setting("system_logo", ""),
+        }
 
     def login_required(view: F) -> F:
         @functools.wraps(view)
@@ -2036,6 +2041,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 "routeros_ssh_user",
                 "routeros_ssh_password",
                 "webhook_url",
+                "system_name",
+                "system_logo",
             )
         }
         return render_template(
@@ -2077,6 +2084,33 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             "routeros_password",
             "routeros_ssh_password",
         )
+        system_name = request.form.get("system_name", "").strip()
+        if system_name:
+            database.execute(
+                "INSERT INTO settings (key, value) VALUES ('system_name', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+                "updated_at = CURRENT_TIMESTAMP",
+                (system_name,),
+            )
+        uploaded_logo = request.files.get("system_logo")
+        if uploaded_logo is not None and uploaded_logo.filename:
+            suffix = Path(uploaded_logo.filename).suffix.lower()
+            if suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
+                flash("Use PNG, JPG ou WebP para o logo.", "error")
+                return redirect(url_for("admin_config"))
+            BRANDING_FOLDER.mkdir(parents=True, exist_ok=True)
+            filename = f"{uuid.uuid4().hex}_{secure_filename(uploaded_logo.filename)}"
+            uploaded_logo.save(BRANDING_FOLDER / filename)
+            database.execute(
+                "INSERT INTO settings (key, value) VALUES ('system_logo', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+                "updated_at = CURRENT_TIMESTAMP",
+                (filename,),
+            )
+        if request.form.get("clear_system_logo") == "1" and not uploaded_logo:
+            database.execute(
+                "DELETE FROM settings WHERE key = 'system_logo'"
+            )
         for key in secret_fields:
             value = request.form.get(key, "")
             clear = request.form.get(f"clear_{key}") == "1"

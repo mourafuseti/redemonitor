@@ -18,8 +18,20 @@
 <div class="heading-row">
   <div><div class="eyebrow">CONFIGURAÇÕES</div><h1>Telegram, e-mail e monitoramento</h1><p class="muted">Valores persistidos no SQLite. Senhas/tokens em branco mantêm o valor atual.</p></div>
 </div>
-<form method="post" action="{{ url_for('save_admin_config') }}" class="config-grid">
+<form method="post" action="{{ url_for('save_admin_config') }}" enctype="multipart/form-data" class="config-grid">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <section class="panel">
+    <h2>Marca do sistema</h2>
+    <label for="system-name">Nome do sistema</label>
+    <input id="system-name" name="system_name" value="{{ settings.system_name or 'Rede Monitor' }}" maxlength="80" required>
+    <label for="system-logo">Logo</label>
+    <input id="system-logo" name="system_logo" type="file" accept=".png,.jpg,.jpeg,.webp">
+    {% if settings.system_logo %}
+      <img class="config-brand-preview" src="{{ url_for('static', filename='branding/' + settings.system_logo) }}" alt="Logo atual">
+      <label class="config-clear"><input name="clear_system_logo" type="checkbox" value="1"> Remover logo atual</label>
+    {% endif %}
+    <p class="form-hint">Use PNG, JPG ou WebP. O logo aparece no topo de todas as páginas.</p>
+  </section>
   <section class="panel">
     <h2>Telegram</h2>
     <label for="telegram-token">Token do bot</label>

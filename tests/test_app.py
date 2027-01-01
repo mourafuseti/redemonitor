@@ -1298,6 +1298,34 @@ class MonitorAppTests(unittest.TestCase):
             "smtp.test",
         )
 
+    def test_brand_name_and_logo_are_editable(self) -> None:
+        self.login("admin", "secure-test-password")
+        branding_folder = Path(self.temp_dir.name) / "branding"
+        with patch.object(monitor, "BRANDING_FOLDER", branding_folder):
+            response = self.client.post(
+                "/admin/config",
+                data={
+                    "csrf_token": self.token(),
+                    "system_name": "NOC da Empresa",
+                    "system_logo": (io.BytesIO(b"fake-png"), "logo.png"),
+                },
+                content_type="multipart/form-data",
+            )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            self.query(
+                "SELECT value FROM settings WHERE key = 'system_name'",
+            )[0],
+            "NOC da Empresa",
+        )
+        logo = self.query(
+            "SELECT value FROM settings WHERE key = 'system_logo'",
+        )[0]
+        self.assertTrue(logo.endswith("_logo.png"))
+        page = self.client.get("/admin/config").get_data(as_text=True)
+        self.assertIn("NOC da Empresa", page)
+        self.assertIn("branding/" + logo, page)
+
     def test_admin_map_shows_equipment_type_and_ping(self) -> None:
         self.login("admin", "secure-test-password")
         self.client.post(

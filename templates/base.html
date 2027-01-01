@@ -8,7 +8,12 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="{{ url_for('index') }}">rede<span>monitor</span></a>
+    <a class="brand" href="{{ url_for('index') }}">
+      {% if system_logo %}
+        <img class="brand-logo" src="{{ url_for('static', filename='branding/' + system_logo) }}" alt="">
+      {% endif %}
+      <span>{{ system_name }}</span>
+    </a>
     {% if g.user %}
       <div class="topbar-user">
         <span>{{ g.user.username }}</span>

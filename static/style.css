@@ -28,6 +28,8 @@ h3 { margin: 24px 0 10px; font-size: .86rem; color: var(--muted); font-weight: 5
 }
 .brand { color: var(--text); text-decoration: none; font-weight: 700; font-size: 1.2rem; }
 .brand span { color: var(--accent); }
+.brand-logo { width: 34px; height: 34px; margin-right: 8px; object-fit: contain; vertical-align: middle; }
+.config-brand-preview { display: block; width: 80px; height: 80px; margin: 8px 0; object-fit: contain; }
 .topbar-user { display: flex; align-items: center; gap: 16px; color: var(--muted); font-size: .9rem; }
 .topbar-user form { margin: 0; }
 .page { width: min(1120px, calc(100% - 40px)); margin: 48px auto 80px; }
