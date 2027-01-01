@@ -320,6 +320,15 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 value REAL,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
+            CREATE TABLE IF NOT EXISTS sensor_measurements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sensor_id INTEGER NOT NULL REFERENCES sensors(id) ON DELETE CASCADE,
+                checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                value REAL,
+                status TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS sensor_measurements_sensor_checked_idx
+                ON sensor_measurements(sensor_id, checked_at DESC);
             CREATE INDEX IF NOT EXISTS sensors_host_idx ON sensors(host_id);
             CREATE TABLE IF NOT EXISTS host_dependencies (
                 parent_host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
@@ -507,7 +516,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             or 0
         )
 
-    def routeros_ssh_get(address: str, command: str) -> float:
+    def routeros_ssh_get(address: str, command: str, metric: str = "") -> float:
         user = config_value("routeros_ssh_user", "NETMON_ROUTEROS_SSH_USER")
         password = config_value("routeros_ssh_password", "NETMON_ROUTEROS_SSH_PASSWORD")
         client = paramiko.SSHClient()
@@ -516,6 +525,15 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         _, stdout, _ = client.exec_command(command)
         output = stdout.read().decode("utf-8", "replace")
         client.close()
+        metric_lower = metric.lower()
+        if "cpu" in metric_lower:
+            match = re.search(r"cpu-load:\s*([-+]?\d+(?:\.\d+)?)", output, re.I)
+            if match:
+                return float(match.group(1))
+        if "ram" in metric_lower:
+            match = re.search(r"free-memory:\s*([-+]?\d+(?:\.\d+)?)", output, re.I)
+            if match:
+                return float(match.group(1))
         numbers = re.findall(r"[-+]?\d+(?:\.\d+)?", output)
         if not numbers:
             raise RuntimeError("Comando SSH não retornou valor numérico.")
@@ -594,7 +612,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                             "SELECT address FROM hosts WHERE id = ?",
                             (sensor["host_id"],),
                         ).fetchone()["address"]
-                        value = routeros_ssh_get(address, sensor["oid_or_command"])
+                        value = routeros_ssh_get(
+                            address,
+                            sensor["oid_or_command"],
+                            sensor["metric"],
+                        )
                     status = evaluate_threshold(
                         value,
                         sensor["warning_value"],
@@ -604,6 +626,24 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     "UPDATE sensors SET status=?, value=?, updated_at=CURRENT_TIMESTAMP "
                     "WHERE id=?",
                     (status, value, sensor["id"]),
+                )
+                database.execute(
+                    "INSERT INTO sensor_measurements "
+                    "(sensor_id, value, status) VALUES (?, ?, ?)",
+                    (sensor["id"], value, status),
+                )
+                database.execute(
+                    """
+                    DELETE FROM sensor_measurements
+                    WHERE sensor_id = ?
+                      AND id NOT IN (
+                          SELECT id FROM sensor_measurements
+                          WHERE sensor_id = ?
+                          ORDER BY checked_at DESC, id DESC
+                          LIMIT 500
+                      )
+                    """,
+                    (sensor["id"], sensor["id"]),
                 )
                 if status != sensor["status"]:
                     webhook_post(
@@ -1542,6 +1582,41 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             port_history=port_history,
         )
 
+    @app.get("/sensor/history/<int:sensor_id>")
+    @login_required
+    def sensor_history(sensor_id: int) -> Any:
+        database = get_db()
+        sensor = database.execute(
+            """
+            SELECT sensors.id, sensors.host_id, sensors.metric, sensors.protocol,
+                   sensors.status, sensors.value, sensors.updated_at,
+                   hosts.name AS host_name, hosts.address, hosts.user_id
+            FROM sensors JOIN hosts ON hosts.id = sensors.host_id
+            WHERE sensors.id = ?
+            """,
+            (sensor_id,),
+        ).fetchone()
+        if sensor is None:
+            abort(404)
+        if g.user["role"] == "client" and sensor["user_id"] != g.user["id"]:
+            abort(403)
+        rows = database.execute(
+            """
+            SELECT checked_at, value, status
+            FROM sensor_measurements
+            WHERE sensor_id = ?
+            ORDER BY checked_at DESC, id DESC
+            LIMIT 500
+            """,
+            (sensor_id,),
+        ).fetchall()
+        measurements = [dict(row) for row in reversed(rows)]
+        return render_template(
+            "sensor_history.html",
+            sensor=dict(sensor),
+            measurements=measurements,
+        )
+
     @app.get("/audit")
     @admin_required
     def audit_page() -> Any:
@@ -2072,12 +2147,28 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         hosts = database.execute(
             """
             SELECT hosts.id, hosts.name, hosts.address, hosts.device_type,
-                   hosts.color, hosts.map_x, hosts.map_y, users.username
+                   hosts.color, hosts.map_x, hosts.map_y, users.username,
+                   host_alert_states.last_open_ports,
+                   host_alert_states.updated_at AS last_checked
             FROM hosts JOIN users ON users.id = hosts.user_id
+            LEFT JOIN host_alert_states
+              ON host_alert_states.host_id = hosts.id
             ORDER BY users.username, hosts.name
             """
         ).fetchall()
         map_nodes, _map_links, _map_height, _online_count = build_map_view(hosts)
+        for node in map_nodes:
+            raw_ports = node.get("last_open_ports")
+            try:
+                node["open_ports"] = (
+                    sorted(json.loads(raw_ports)) if raw_ports else []
+                )
+            except (json.JSONDecodeError, TypeError):
+                app.logger.warning(
+                    "Portas abertas inválidas no equipamento %s.",
+                    node["id"],
+                )
+                node["open_ports"] = []
         sensors = database.execute(
             """
             SELECT host_id, metric, status, value
@@ -2088,6 +2179,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         sensors_by_host = {}
         for sensor in sensors:
             sensors_by_host.setdefault(sensor["host_id"], []).append(dict(sensor))
+        sensor_counts = {
+            status: sum(sensor["status"] == status for sensor in sensors)
+            for status in ("up", "warning", "down", "paused", "unknown")
+        }
+        online_count = sum(node["online"] for node in map_nodes)
         positions = {
             row["host_id"]: {"x": row["x"], "y": row["y"]}
             for row in database.execute(
@@ -2103,6 +2199,13 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             sensors_by_host=sensors_by_host,
             positions=positions,
             floorplan=floorplan["filename"] if floorplan else None,
+            noc_summary={
+                "online": online_count,
+                "offline": len(map_nodes) - online_count,
+                "warning": sensor_counts["warning"],
+                "down": sensor_counts["down"],
+                "paused": sensor_counts["paused"],
+            },
         )
 
     @app.post("/noc/floorplan")
@@ -2169,6 +2272,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         if protocol not in {"snmp_v2c", "routeros_api", "routeros_ssh"}:
             flash("Selecione um protocolo válido.", "error")
             return redirect(url_for("admin_sensors"))
+
         if preset != "custom":
             if preset in MIKROTIK_SNMP_PRESETS:
                 oid_or_command = MIKROTIK_SNMP_PRESETS[preset]["oid"].replace(
@@ -2211,6 +2315,70 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         get_db().commit()
         record_audit(g.user["id"], "create_sensor", f"{host_id} · {metric}")
         flash("Sensor criado.", "success")
+        return redirect(url_for("admin_sensors"))
+
+    @app.post("/admin/sensors/mikrotik-template")
+    @admin_or_operator_required
+    def create_mikrotik_template() -> Any:
+        host_id = request.form.get("host_id", "")
+        interface_index = request.form.get("interface_index", "").strip()
+        interface_name = request.form.get("interface_name", "").strip()
+        try:
+            host_id_int = int(host_id)
+        except ValueError:
+            flash("Selecione um equipamento.", "error")
+            return redirect(url_for("admin_sensors"))
+        host = get_db().execute(
+            "SELECT device_type FROM hosts WHERE id = ?", (host_id_int,)
+        ).fetchone()
+        if host is None or host["device_type"] != "mikrotik":
+            flash("Selecione um equipamento MikroTik.", "error")
+            return redirect(url_for("admin_sensors"))
+        if not interface_index or not interface_name:
+            flash("Informe índice SNMP e nome da interface RouterOS.", "error")
+            return redirect(url_for("admin_sensors"))
+        rows = [
+            ("snmp_v2c", "Uptime", "1.3.6.1.2.1.1.3.0", None, None),
+            ("snmp_v2c", "CPU load", "1.3.6.1.4.1.14988.1.1.3.11.0", 80.0, 90.0),
+            ("snmp_v2c", "Memória livre", "1.3.6.1.4.1.14988.1.1.3.10.0", None, None),
+            ("snmp_v2c", "Memória total", "1.3.6.1.4.1.14988.1.1.3.7.0", None, None),
+            ("snmp_v2c", "Tensão core", "1.3.6.1.4.1.14988.1.1.3.1.0", None, None),
+            ("snmp_v2c", "Corrente", "1.3.6.1.4.1.14988.1.1.3.3.0", None, None),
+            ("snmp_v2c", "Entrada interface", f"1.3.6.1.2.1.31.1.1.1.6.{interface_index}", None, None),
+            ("snmp_v2c", "Saída interface", f"1.3.6.1.2.1.31.1.1.1.10.{interface_index}", None, None),
+            ("snmp_v2c", "Estado interface", f"1.3.6.1.2.1.2.2.1.8.{interface_index}", None, None),
+            ("routeros_api", "CPU API", "/system/resource/print", 80.0, 90.0),
+            ("routeros_api", "RAM API", "/system/resource/print", None, None),
+            ("routeros_api", "Tráfego interface API", f"/interface/monitor-traffic interface={interface_name} once", None, None),
+            ("routeros_ssh", "CPU SSH", "/system resource print", 80.0, 90.0),
+            ("routeros_ssh", "RAM SSH", "/system resource print", None, None),
+            ("routeros_ssh", "Tráfego interface SSH", f"/interface monitor-traffic {interface_name} once", None, None),
+        ]
+        database = get_db()
+        for protocol, metric, oid_or_command, warning, critical in rows:
+            database.execute(
+                """
+                INSERT INTO sensors
+                (host_id, protocol, metric, oid_or_command, warning_value, critical_value)
+                SELECT ?, ?, ?, ?, ?, ?
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM sensors
+                    WHERE host_id = ? AND protocol = ? AND metric = ?
+                      AND oid_or_command = ?
+                )
+                """,
+                (
+                    host_id_int, protocol, metric, oid_or_command, warning, critical,
+                    host_id_int, protocol, metric, oid_or_command,
+                ),
+            )
+        database.commit()
+        record_audit(
+            g.user["id"],
+            "create_mikrotik_template",
+            f"{host_id_int} · {interface_name}",
+        )
+        flash("Template MikroTik completo criado.", "success")
         return redirect(url_for("admin_sensors"))
 
     @app.post("/admin/sensors/<int:sensor_id>/delete")

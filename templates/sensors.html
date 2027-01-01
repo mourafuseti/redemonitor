@@ -2,6 +2,17 @@
 <p class="muted">Sensores numéricos com warning, critical e dependências pai/filho.</p>
 <div class="admin-grid">
   <section class="panel">
+    <h2>Template MikroTik completo</h2>
+    <p class="muted">Cria uptime, CPU, RAM, tensão/corrente, interfaces SNMP e CPU/RAM/tráfego RouterOS API/SSH.</p>
+    <form method="post" action="{{ url_for('create_mikrotik_template') }}" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Equipamento MikroTik</label><select name="host_id" required>{% for host in hosts %}<option value="{{ host.id }}">{{ host.name }} · {{ host.address }}</option>{% endfor %}</select>
+      <label>Índice interface SNMP</label><input name="interface_index" inputmode="numeric" placeholder="1" required>
+      <label>Nome interface RouterOS</label><input name="interface_name" placeholder="ether1" required>
+      <button class="button button-primary" type="submit">Criar template completo</button>
+    </form>
+  </section>
+  <section class="panel">
     <h2>Novo sensor</h2>
     <form method="post" action="{{ url_for('create_sensor') }}" class="stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -50,7 +61,7 @@
   {% if sensors %}
     <div class="table-wrap"><table><thead><tr><th>Equipamento</th><th>Protocolo</th><th>Métrica</th><th>Valor</th><th>Status</th><th>Thresholds</th><th>Excluir</th></tr></thead><tbody>
       {% for sensor in sensors %}
-        <tr><td>{{ sensor.name }}<span class="muted mono"> · {{ sensor.address }}</span></td><td>{{ sensor.protocol }}</td><td>{{ sensor.metric }}</td><td>{{ sensor.value if sensor.value is not none else '—' }}</td><td>{{ sensor.status }}</td><td>{{ sensor.warning_value or '—' }} / {{ sensor.critical_value or '—' }}</td><td><form method="post" action="{{ url_for('delete_sensor', sensor_id=sensor.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button button-danger" type="submit">Excluir</button></form></td></tr>
+        <tr><td>{{ sensor.name }}<span class="muted mono"> · {{ sensor.address }}</span></td><td>{{ sensor.protocol }}</td><td>{{ sensor.metric }}<a class="history-link" href="{{ url_for('sensor_history', sensor_id=sensor.id) }}">Histórico</a></td><td>{{ sensor.value if sensor.value is not none else '—' }}</td><td>{{ sensor.status }}</td><td>{{ sensor.warning_value or '—' }} / {{ sensor.critical_value or '—' }}</td><td><form method="post" action="{{ url_for('delete_sensor', sensor_id=sensor.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button button-danger" type="submit">Excluir</button></form></td></tr>
       {% endfor %}
     </tbody></table></div>
   {% else %}<p class="muted">Nenhum sensor cadastrado.</p>{% endif %}

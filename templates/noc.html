@@ -3,6 +3,13 @@
 {% block content %}
 <div class="noc-toolbar">
   <div><div class="eyebrow">NOC FULLSCREEN</div><h1>Planta da rede</h1></div>
+  <div class="noc-summary" aria-label="Resumo do NOC">
+    <span><strong>{{ noc_summary.online }}</strong> Up</span>
+    <span><strong>{{ noc_summary.offline }}</strong> Down</span>
+    <span><strong>{{ noc_summary.warning }}</strong> Warning</span>
+    <span><strong>{{ noc_summary.down }}</strong> Sensores Down</span>
+    <span><strong>{{ noc_summary.paused }}</strong> Pausados</span>
+  </div>
   <div class="noc-actions">
     <a class="button button-secondary" href="{{ url_for('admin_map') }}">Voltar</a>
     <button id="noc-fullscreen" class="button button-secondary" type="button">Tela cheia</button>
@@ -30,14 +37,32 @@
   {% for node in map_nodes %}
     {% set pos = positions.get(node.id, {'x': 50, 'y': 50}) %}
     {% set sensor_list = sensors_by_host.get(node.id, []) %}
-    <button type="button" class="noc-node" data-host-id="{{ node.id }}" data-x="{{ pos.x }}" data-y="{{ pos.y }}" style="--host-color: {{ node.color }}; left: {{ pos.x }}%; top: {{ pos.y }}%;">
+    <button type="button" class="noc-node" data-host-id="{{ node.id }}" data-host-name="{{ node.name }}" data-host-address="{{ node.address }}" data-host-online="{{ 'up' if node.online else 'down' }}" data-host-ping="{{ node.ping_ms or 'Sem resposta' }}" data-host-last-checked="{{ node.last_checked or 'Sem consulta registrada' }}" data-host-open-ports="{{ node.open_ports|join(',') }}" data-x="{{ pos.x }}" data-y="{{ pos.y }}" style="--host-color: {{ node.color }}; left: {{ pos.x }}%; top: {{ pos.y }}%;">
       <strong>{{ node.name }}</strong>
       <span class="{{ 'health-up' if node.online else 'health-down' }}">{{ 'UP' if node.online else 'DOWN' }}</span>
+      <span class="noc-ports">Portas: {% if node.open_ports %}{{ node.open_ports[:3]|join(', ') }}{% if node.open_ports|length > 3 %} +{{ node.open_ports|length - 3 }}{% endif %}{% else %}nenhuma{% endif %}</span>
       {% if sensor_list %}
         <span class="noc-sensors">{% for sensor in sensor_list %}{{ sensor.metric }}: {{ sensor.status }}{% if not loop.last %} · {% endif %}{% endfor %}</span>
       {% endif %}
     </button>
   {% endfor %}
+  <div class="noc-legend" aria-label="Legenda do NOC">
+    <span><i class="legend-up"></i>Up</span>
+    <span><i class="legend-down"></i>Down</span>
+    <span><i class="legend-warning"></i>Warning</span>
+    <span><i class="legend-paused"></i>Pausado</span>
+    <span><i class="legend-unknown"></i>Unknown</span>
+  </div>
+  <aside id="noc-detail" class="noc-detail" hidden>
+    <button id="noc-detail-close" type="button" aria-label="Fechar detalhes">×</button>
+    <strong id="noc-detail-name"></strong>
+    <span id="noc-detail-address" class="mono muted"></span>
+    <span id="noc-detail-status"></span>
+    <span id="noc-detail-ping" class="mono muted"></span>
+    <span id="noc-detail-last-checked" class="mono muted"></span>
+    <div id="noc-detail-ports" class="noc-detail-ports"></div>
+    <div id="noc-detail-sensors" class="noc-detail-sensors"></div>
+  </aside>
 </div>
 <script src="{{ url_for('static', filename='noc.js') }}" defer></script>
 {% endblock %}

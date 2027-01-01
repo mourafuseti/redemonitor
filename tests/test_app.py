@@ -183,6 +183,53 @@ class MonitorAppTests(unittest.TestCase):
         self.assertIn('href="/admin/map"', response.get_data(as_text=True))
         self.assertIn(">Voltar</a>", response.get_data(as_text=True))
 
+    def test_noc_page_shows_open_ports_and_last_check(self) -> None:
+        self.login("admin", "secure-test-password")
+        self.client.post(
+            "/admin/clients",
+            data={
+                "csrf_token": self.token(),
+                "username": "cliente1",
+                "password": "client-test-password",
+            },
+        )
+        client_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente1",)
+        )[0]
+        self.client.post(
+            "/admin/hosts",
+            data={
+                "csrf_token": self.token(),
+                "name": "MikroTik",
+                "address": "192.168.10.1",
+                "device_type": "mikrotik",
+                "client_id": str(client_id),
+            },
+        )
+        host_id = self.query("SELECT id FROM hosts")[0]
+        database = sqlite3.connect(self.application.config["DATABASE"])
+        try:
+            database.execute(
+                "INSERT INTO host_alert_states "
+                "(host_id, last_online, last_open_ports, updated_at) "
+                "VALUES (?, ?, ?, ?)",
+                (host_id, 1, "[80,443,8291]", "2027-01-01 10:00:00"),
+            )
+            database.commit()
+        finally:
+            database.close()
+        with patch.object(
+            monitor,
+            "ping_host",
+            return_value=(True, "1 ms", None),
+        ):
+            response = self.client.get("/noc")
+        page = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Portas: 80, 443, 8291", page)
+        self.assertIn('data-host-open-ports="80,443,8291"', page)
+        self.assertIn("2027-01-01 10:00:00", page)
+
     def test_noc_floorplan_upload_accepts_multipart_csrf(self) -> None:
         self.login("admin", "secure-test-password")
         self.client.get("/noc")
@@ -221,6 +268,8 @@ class MonitorAppTests(unittest.TestCase):
         self.assertIn('id="noc-floorplan-fit"', page)
         self.assertIn("1920×1080 px", page)
         self.assertIn("proporção 16:9", page)
+        self.assertIn('class="noc-legend"', page)
+        self.assertIn('id="noc-detail"', page)
 
     def test_sensors_page_uses_admin_sidebar_layout(self) -> None:
         self.login("admin", "secure-test-password")
@@ -338,6 +387,59 @@ class MonitorAppTests(unittest.TestCase):
         self.assertEqual(status, "up")
         self.assertEqual(value, 42.0)
 
+    def test_sensor_history_records_value_and_renders_chart(self) -> None:
+        self.login("admin", "secure-test-password")
+        self.client.post(
+            "/admin/clients",
+            data={
+                "csrf_token": self.token(),
+                "username": "cliente1",
+                "password": "client-test-password",
+            },
+        )
+        client_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente1",)
+        )[0]
+        self.client.post(
+            "/admin/hosts",
+            data={
+                "csrf_token": self.token(),
+                "name": "MikroTik",
+                "address": "192.168.10.1",
+                "device_type": "mikrotik",
+                "client_id": str(client_id),
+            },
+        )
+        host_id = self.query("SELECT id FROM hosts")[0]
+        self.client.post(
+            "/admin/sensors",
+            data={
+                "csrf_token": self.token(),
+                "host_id": str(host_id),
+                "protocol": "snmp_v2c",
+                "preset": "uptime",
+                "metric": "",
+                "oid_or_command": "",
+                "warning_value": "",
+                "critical_value": "",
+            },
+        )
+        sensor_id = self.query("SELECT id FROM sensors")[0]
+        database = sqlite3.connect(self.application.config["DATABASE"])
+        try:
+            database.execute(
+                "INSERT INTO sensor_measurements (sensor_id, value, status) "
+                "VALUES (?, ?, ?)",
+                (sensor_id, 42.0, "up"),
+            )
+            database.commit()
+        finally:
+            database.close()
+        response = self.client.get(f"/sensor/history/{sensor_id}")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("sensor-value-chart", response.get_data(as_text=True))
+        self.assertIn("42.0", response.get_data(as_text=True))
+
     def test_routeros_command_preset_creates_command(self) -> None:
         self.login("admin", "secure-test-password")
         self.client.post(
@@ -383,6 +485,47 @@ class MonitorAppTests(unittest.TestCase):
                 (host_id,),
             )[0],
             "/interface/monitor-traffic interface=ether2 once",
+        )
+
+    def test_mikrotik_complete_template_creates_sensors(self) -> None:
+        self.login("admin", "secure-test-password")
+        self.client.post(
+            "/admin/clients",
+            data={
+                "csrf_token": self.token(),
+                "username": "cliente1",
+                "password": "client-test-password",
+            },
+        )
+        client_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente1",)
+        )[0]
+        self.client.post(
+            "/admin/hosts",
+            data={
+                "csrf_token": self.token(),
+                "name": "MikroTik",
+                "address": "192.168.10.1",
+                "device_type": "mikrotik",
+                "client_id": str(client_id),
+            },
+        )
+        host_id = self.query("SELECT id FROM hosts")[0]
+        response = self.client.post(
+            "/admin/sensors/mikrotik-template",
+            data={
+                "csrf_token": self.token(),
+                "host_id": str(host_id),
+                "interface_index": "1",
+                "interface_name": "ether1",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            self.query(
+                "SELECT COUNT(*) FROM sensors WHERE host_id = ?", (host_id,)
+            )[0],
+            15,
         )
 
     def test_ping_host_extracts_numeric_and_sub_millisecond_latency(self) -> None:
@@ -550,9 +693,16 @@ class MonitorAppTests(unittest.TestCase):
             page = self.client.get("/mapa").get_data(as_text=True)
         self.assertIn("Servidor 1", page)
         self.assertNotIn("Servidor 2", page)
+
         self.assertNotIn("Adicionar ligação", page)
         self.assertNotIn("Remover", page)
         self.assertNotIn("map.js", page)
+
+    def test_map_online_status_has_dark_text_on_green_badge(self) -> None:
+        style = Path("static/style.css").read_text(encoding="utf-8")
+        self.assertIn(".map-node-state.status-up", style)
+        self.assertIn("background: #6ee7b7", style)
+        self.assertIn("color: #08251d", style)
 
     def test_health_dashboard_uses_authorized_hosts_and_measurements(self) -> None:
         self.login("admin", "secure-test-password")

@@ -5,6 +5,8 @@
   const floorplanOut = document.getElementById("noc-floorplan-out");
   const floorplanIn = document.getElementById("noc-floorplan-in");
   const floorplanFit = document.getElementById("noc-floorplan-fit");
+  const detail = document.getElementById("noc-detail");
+  const detailClose = document.getElementById("noc-detail-close");
   if (!viewport) return;
   const nodes = [...viewport.querySelectorAll(".noc-node")];
   let floorplanScale = 1;
@@ -69,6 +71,34 @@
       node.releasePointerCapture(event.pointerId);
       await savePosition(node);
     });
+    node.addEventListener("click", () => {
+      if (!detail) return;
+      document.getElementById("noc-detail-name").textContent = node.dataset.hostName;
+      document.getElementById("noc-detail-address").textContent = node.dataset.hostAddress;
+      document.getElementById("noc-detail-status").textContent =
+        node.dataset.hostOnline === "up" ? "UP" : "DOWN";
+      document.getElementById("noc-detail-status").className =
+        node.dataset.hostOnline === "up" ? "health-up" : "health-down";
+      document.getElementById("noc-detail-ping").textContent =
+        `Ping: ${node.dataset.hostPing}`;
+      document.getElementById("noc-detail-last-checked").textContent =
+        `Última consulta: ${node.dataset.hostLastChecked}`;
+      const openPorts = node.dataset.hostOpenPorts
+        ? node.dataset.hostOpenPorts.split(",")
+        : [];
+      document.getElementById("noc-detail-ports").textContent =
+        openPorts.length
+          ? `Portas abertas: ${openPorts.join(", ")}`
+          : "Nenhuma porta aberta.";
+      const sensors = node.querySelectorAll(".noc-sensors");
+      document.getElementById("noc-detail-sensors").textContent =
+        sensors.length ? sensors[0].textContent : "Nenhum sensor cadastrado.";
+      detail.hidden = false;
+    });
+  });
+
+  detailClose?.addEventListener("click", () => {
+    detail.hidden = true;
   });
 
   floorplanOut?.addEventListener("click", () => setFloorplanScale(floorplanScale - 0.25));

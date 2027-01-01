@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Histórico sensor · {{ sensor.metric }}{% endblock %}
+{% block content %}
+<div class="heading-row">
+  <div><div class="eyebrow">HISTÓRICO DO SENSOR</div><h1>{{ sensor.host_name }} · {{ sensor.metric }}</h1><p class="muted mono">{{ sensor.address }} · {{ sensor.protocol }}</p></div>
+  <a class="button button-secondary" href="{{ url_for('admin_sensors') }}">Voltar</a>
+</div>
+{% if measurements %}
+  <div class="history-summary">
+    <div><span class="muted">Consultas</span><strong>{{ measurements|length }}</strong></div>
+    <div><span class="muted">Último valor</span><strong class="mono">{{ measurements[-1].value if measurements[-1].value is not none else '—' }}</strong></div>
+    <div><span class="muted">Último estado</span><strong>{{ measurements[-1].status }}</strong></div>
+  </div>
+  <section class="panel">
+    <h2>Valor histórico</h2>
+    <p class="muted">Valores numéricos registrados pelo ciclo de sensores.</p>
+    <div class="history-chart"><svg id="sensor-value-chart" role="img" aria-label="Gráfico histórico do sensor"></svg></div>
+  </section>
+  <section class="panel port-history-panel">
+    <h2>Estados históricos</h2>
+    <div class="history-chart"><svg id="sensor-status-chart" role="img" aria-label="Gráfico de estados do sensor"></svg></div>
+  </section>
+  <script id="sensor-history-data" type="application/json">{{ measurements|tojson }}</script>
+  <script src="{{ url_for('static', filename='sensor_history.js') }}"></script>
+{% else %}
+  <section class="panel history-empty"><h2>Sem histórico ainda</h2><p>O ciclo de sensores precisa executar novas consultas.</p></section>
+{% endif %}
+{% endblock %}
