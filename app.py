@@ -77,6 +77,7 @@ DEVICE_TYPES = {
         "image": "images/router.svg",
     },
     "switch": {"label": "Switch", "icon": "🔀"},
+    "mikrotik": {"label": "MikroTik", "icon": "🛜"},
     "server": {"label": "Servidor", "icon": "🗄️"},
     "computer": {"label": "Computador", "icon": "🖥️"},
     "printer": {"label": "Impressora", "icon": "🖨️"},
@@ -1654,7 +1655,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 current_online += 1
             if (
                 not latest_online
-                and host["device_type"] in {"router", "server"}
+                and host["device_type"] in {"router", "mikrotik", "server"}
             ):
                 critical_offline += 1
             all_online += online_count
@@ -1682,7 +1683,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         else None
                     ),
                     "maximum_latency": max(latencies) if latencies else None,
-                    "critical": host["device_type"] in {"router", "server"},
+                    "critical": host["device_type"] in {"router", "mikrotik", "server"},
                     "downtime_text": format_downtime(downtime),
                 }
             )

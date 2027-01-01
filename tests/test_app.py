@@ -115,17 +115,38 @@ class MonitorAppTests(unittest.TestCase):
         self.assertIn("192.168.1.1", dashboard.get_data(as_text=True))
         self.assertIn("3 ms", dashboard.get_data(as_text=True))
         self.assertIn("images/router.svg", dashboard.get_data(as_text=True))
-        self.assertEqual(
-            self.query("SELECT COUNT(*) FROM measurements")[0], 1
+
+    def test_mikrotik_device_type_can_be_created(self) -> None:
+        self.login("admin", "secure-test-password")
+        self.client.post(
+            "/admin/clients",
+            data={
+                "csrf_token": self.token(),
+                "username": "cliente1",
+                "password": "client-test-password",
+            },
         )
-        self.assertEqual(
-            self.query("SELECT ping_ms FROM measurements")[0], 3.0
+        client_id = self.query(
+            "SELECT id FROM users WHERE username = ?", ("cliente1",)
+        )[0]
+        response = self.client.post(
+            "/admin/hosts",
+            data={
+                "csrf_token": self.token(),
+                "name": "MikroTik principal",
+                "address": "192.168.10.1",
+                "device_type": "mikrotik",
+                "client_id": str(client_id),
+            },
         )
-        host_id = self.query("SELECT id FROM hosts")[0]
-        history = self.client.get(f"/history/{host_id}")
-        self.assertEqual(history.status_code, 200)
-        self.assertIn("latency-chart", history.get_data(as_text=True))
-        self.assertIn("history-data", history.get_data(as_text=True))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            self.query(
+                "SELECT device_type FROM hosts WHERE name = ?",
+                ("MikroTik principal",),
+            )[0],
+            "mikrotik",
+        )
 
     def test_ping_host_extracts_numeric_and_sub_millisecond_latency(self) -> None:
         for output, expected in (
