@@ -1213,6 +1213,10 @@ class MonitorAppTests(unittest.TestCase):
         asset = self.client.get("/static/style.css")
         self.assertEqual(asset.status_code, 200)
 
+    def test_screenshot_capturer_includes_noc_page(self) -> None:
+        script = Path("capture_screenshots.py").read_text(encoding="utf-8")
+        self.assertIn('capture(page, "noc", f"{BASE_URL}/noc")', script)
+
     def test_remote_redis_without_tls_is_rejected(self) -> None:
         environment = {
             "NETMON_QUEUE": "1",

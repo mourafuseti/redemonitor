@@ -137,6 +137,7 @@ def main() -> int:
             login(page, "admin", ADMIN_PASSWORD)
             capture(page, "admin", f"{BASE_URL}/admin")
             capture(page, "mapa", f"{BASE_URL}/mapa")
+            capture(page, "noc", f"{BASE_URL}/noc")
             capture(page, "health", f"{BASE_URL}/health")
             capture(page, "history", f"{BASE_URL}/history/{host_id}")
             capture(page, "audit", f"{BASE_URL}/audit")
